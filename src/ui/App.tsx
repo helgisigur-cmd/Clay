@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { Clay } from '../core/clay';
-import { TOOL_LABELS, describe } from '../core/clay';
+import { TOOL_LABELS } from '../core/clay';
 import type { GlbFile } from '../core/exportGlb';
 import { TOOLS, type Tool } from '../core/mesh/brushes';
 import { PRESET_LABELS, isHexColor, isPresetName } from '../core/mesh/paint';
@@ -19,6 +19,10 @@ import { BoneToolIcon, PaintToolIcon, ShapeIcon, ToolIcon } from './icons';
 import { GodotTips, Palette, RecipePanel, WearPanel } from './PaintPanels';
 import { ScriptPanel } from './ScriptPanel';
 import { VSlider } from './VSlider';
+import {
+  GUIDES, GuideCard, GuidePicker, QuickMenu, ReadyMeter, SIMPLE_BONE_TOOLS, SIMPLE_TOOLS, SendPanel, ToolCard, Tips,
+  holdProps, loadGuide, loadLevel, saveGuide, saveLevel, type CardTool, type Level, type SendOptions,
+} from './Learn';
 
 type SaveState = 'saved' | 'saving' | 'failed';
 
@@ -43,7 +47,7 @@ const PAINT_TOOL_HINTS: Record<PaintToolId, string> = {
   soften: 'Blurs hard colour edges',
 };
 
-type PanelId = 'script' | 'wear' | 'recipe' | 'godot' | 'template' | 'claude' | 'parts';
+type PanelId = 'script' | 'wear' | 'recipe' | 'godot' | 'template' | 'claude' | 'parts' | 'send' | 'learn';
 
 const BRIDGE_KEY = 'clay.bridge';
 
@@ -56,6 +60,7 @@ const TOOL_HINTS: Record<Tool, string> = {
   grab: 'Pulls a whole area like taffy',
   flatten: 'Presses the surface flat',
   pinch: 'Pulls the surface into a sharp edge',
+  reset: 'Brushes an area back to how the shape started',
 };
 
 const BRUSH_KEY = 'clay.brush';
@@ -115,6 +120,36 @@ export function App({ clay }: { clay: Clay }) {
   const [bridgeLog, setBridgeLog] = useState<{ text: string; error?: string }[]>([]);
   const bridge = useRef<Bridge | null>(null);
   const [naming, setNaming] = useState<string | null>(null);
+  const [level, setLevelState] = useState<Level>(loadLevel);
+  const advanced = level === 'advanced';
+  const setLevel = (l: Level) => {
+    setLevelState(l);
+    saveLevel(l);
+    if (l === 'simple') {
+      setBrush((b) => ({
+        ...b,
+        tool: SIMPLE_TOOLS.includes(b.tool) ? b.tool : 'add',
+        boneTool: SIMPLE_BONE_TOOLS.includes(b.boneTool) ? b.boneTool : 'joints',
+      }));
+      setPanel((p) => (p === 'script' || p === 'recipe' || p === 'parts' ? null : p));
+    }
+  };
+  const [meterOpen, setMeterOpen] = useState(false);
+  const [card, setCard] = useState<CardTool | null>(null);
+  const [quick, setQuick] = useState<{ x: number; y: number; point: [number, number, number]; tools: boolean } | null>(null);
+  /** Phone (portrait): which bottom sheet is up. */
+  const [sheet, setSheet] = useState<'tools' | 'brush' | null>(null);
+  const [portraitPhone, setPortraitPhone] = useState(() => window.matchMedia('(max-width: 700px)').matches);
+  /** Files sent to the game this visit (guided projects wait for one). */
+  const [sent, setSent] = useState(0);
+  const [guide, setGuideState] = useState<{ id: string; step: number; since: number; sentAt: number } | null>(() => {
+    const g = loadGuide();
+    return g ? { ...g, since: clay.project.steps.length, sentAt: 0 } : null;
+  });
+  const setGuide = (g: { id: string; step: number } | null) => {
+    setGuideState(g ? { ...g, since: clay.project.steps.length, sentAt: sent } : null);
+    saveGuide(g);
+  };
 
   const showToast = (text: string, error = false) => setToast({ text, error });
 
@@ -130,6 +165,7 @@ export function App({ clay }: { clay: Clay }) {
       setBrush((b) => ({ ...b, paint: color, paintTool: 'brush' }));
       showToast(`Picked ${color}${material !== 'clay' ? ` (from ${PRESET_LABELS[material as keyof typeof PRESET_LABELS] ?? material})` : ''}. Brush is ready.`);
     };
+    v.onLongPress = (at) => setQuick({ ...at, tools: false });
     viewport.current = v;
     (window as unknown as { clayViewport: Viewport }).clayViewport = v;
     return () => v.dispose();
@@ -180,6 +216,13 @@ export function App({ clay }: { clay: Clay }) {
     }
   }, [brush]);
 
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 700px)');
+    const on = () => setPortraitPhone(mq.matches);
+    mq.addEventListener('change', on);
+    return () => mq.removeEventListener('change', on);
+  }, []);
+
   // Re-render on every change, and autosave a moment after it.
   useEffect(() => {
     let timer: number | undefined;
@@ -222,20 +265,20 @@ export function App({ clay }: { clay: Clay }) {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault();
         act(() => clay.run(e.shiftKey ? 'redo' : 'undo'));
-      } else if (!e.ctrlKey && !e.metaKey && /^[1-6]$/.test(e.key)) {
+      } else if (!e.ctrlKey && !e.metaKey && /^[1-7]$/.test(e.key)) {
         const n = Number(e.key) - 1;
         setBrush((b) => (b.mode === 'paint'
           ? (n < PAINT_TOOL_IDS.length ? { ...b, paintTool: PAINT_TOOL_IDS[n] } : b)
           : b.mode === 'bones'
             ? (n < BONE_TOOL_IDS.length ? { ...b, boneTool: BONE_TOOL_IDS[n] } : b)
-            : { ...b, tool: TOOLS[n] }));
+            : (n < sculptTools.length ? { ...b, tool: sculptTools[n] } : b)));
       } else if (e.key === '[' || e.key === ']') {
         setBrush((b) => ({ ...b, sizePx: Math.min(160, Math.max(8, b.sizePx + (e.key === ']' ? 6 : -6))) }));
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [clay]);
+  }, [clay, level]);
 
   useEffect(() => {
     if (!toast) return;
@@ -264,7 +307,6 @@ export function App({ clay }: { clay: Clay }) {
     }
   }
 
-  const info = describe(clay);
   const project = clay.project;
   const model = clay.model;
   const lowTriangles = model.triangles / 4 ** DETAILS.indexOf(model.detail);
@@ -276,12 +318,18 @@ export function App({ clay }: { clay: Clay }) {
     if (name !== null && name.trim()) act(() => clay.run('rename', { name }));
   };
 
-  const sendToGame = () =>
+  const sendToGame = (opts: SendOptions) =>
     actAsync(async () => {
-      const file = (await clay.run('export')) as GlbFile;
-      const how = await deliverFile(file.fileName, file.data, 'model/gltf-binary');
-      if (how === 'cancelled') return null;
-      return `${file.fileName} is ready (${file.triangles.toLocaleString('en')} triangles). Put it in your Godot project's assets folder.`;
+      const file = (await clay.run('export', { ...(opts.bake ? { bake: opts.bake } : {}), ...(opts.lods ? { lods: true } : {}) })) as GlbFile;
+      const files = [file, ...(file.lods ?? [])];
+      for (const f of files) {
+        const how = await deliverFile(f.fileName, f.data, 'model/gltf-binary');
+        if (how === 'cancelled') return null;
+      }
+      setSent((n) => n + 1);
+      setPanel(null);
+      const names = files.length > 1 ? `${file.fileName} and ${files.length - 1} lighter versions are` : `${file.fileName} is`;
+      return `${names} ready (${file.triangles.toLocaleString('en')} triangles). Put it in your Godot project's folder.`;
     });
 
   const saveFile = () =>
@@ -318,22 +366,82 @@ export function App({ clay }: { clay: Clay }) {
     if (panel === 'recipe' && !isPresetName(paint)) setPanel(null);
   };
   const paintName = isPresetName(brush.paint) ? PRESET_LABELS[brush.paint].toLowerCase() : brush.paint;
+  const sculptTools = advanced ? TOOLS : SIMPLE_TOOLS;
+  const boneTools = advanced ? BONE_TOOL_IDS : SIMPLE_BONE_TOOLS;
+  const currentTool = painting ? PAINT_TOOL_LABELS[brush.paintTool] : boning ? BONE_TOOL_LABELS[brush.boneTool] : TOOL_LABELS[brush.tool];
+  const pickWorkspace = (id: BrushSettings['mode']) => {
+    setBrush((b) => ({ ...b, mode: id }));
+    if (id !== 'paint' && (panel === 'wear' || panel === 'recipe' || panel === 'parts')) setPanel(null);
+    if (id !== 'bones' && panel === 'template') setPanel(null);
+  };
+  const guideCtx = guide && {
+    clay,
+    brush,
+    newSteps: project.steps.slice(guide.since),
+    sent: sent - guide.sentAt,
+    panel,
+  };
+
+  /** The tool buttons of the current workspace (toolbar, phone sheet and quick menu). */
+  const toolButtons = (after?: () => void) => (
+    <>
+      {painting && PAINT_TOOL_IDS.map((t, i) => (
+        <button
+          key={t}
+          data-guide={`tool-${t}`}
+          class={`tool ${brush.paintTool === t ? 'active' : ''}`}
+          aria-pressed={brush.paintTool === t}
+          onClick={() => { setBrush((b) => ({ ...b, paintTool: t })); after?.(); }}
+          title={`${PAINT_TOOL_LABELS[t]}: ${PAINT_TOOL_HINTS[t]} (${i + 1}). Hold to see it.`}
+          {...holdProps(() => setCard({ kind: 'paint', tool: t }))}
+        >
+          <PaintToolIcon tool={t} />
+          <span>{PAINT_TOOL_LABELS[t]}</span>
+        </button>
+      ))}
+      {boning && boneTools.map((t, i) => (
+        <button
+          key={t}
+          data-guide={`tool-${t}`}
+          class={`tool ${brush.boneTool === t ? 'active' : ''}`}
+          aria-pressed={brush.boneTool === t}
+          onClick={() => { setBrush((b) => ({ ...b, boneTool: t })); after?.(); }}
+          title={`${BONE_TOOL_LABELS[t]}: ${BONE_TOOL_HINTS[t]} (${i + 1}). Hold to see it.`}
+          {...holdProps(() => setCard({ kind: 'bones', tool: t }))}
+        >
+          <BoneToolIcon tool={t} />
+          <span>{BONE_TOOL_LABELS[t]}</span>
+        </button>
+      ))}
+      {!painting && !boning && sculptTools.map((t, i) => (
+        <button
+          key={t}
+          data-guide={`tool-${t}`}
+          class={`tool ${brush.tool === t ? 'active' : ''}`}
+          aria-pressed={brush.tool === t}
+          onClick={() => { setBrush((b) => ({ ...b, tool: t })); after?.(); }}
+          title={`${TOOL_LABELS[t]}: ${TOOL_HINTS[t]} (${i + 1}). Hold to see it.`}
+          {...holdProps(() => setCard({ kind: 'sculpt', tool: t }))}
+        >
+          <ToolIcon tool={t} />
+          <span>{TOOL_LABELS[t]}</span>
+        </button>
+      ))}
+    </>
+  );
 
   return (
-    <div class="app">
+    <div class={`app ${sheet ? `sheet-${sheet}` : ''} ${level}`}>
       <header class="topbar">
         <div class="brand" aria-label="Clay">Clay</div>
         <nav class="tabs" aria-label="Workspaces">
           {WORKSPACES.map((w) => (
             <button
               key={w.id}
+              data-guide={`tab-${w.id}`}
               class={`tab ${w.id === brush.mode ? 'active' : ''}`}
               aria-pressed={w.id === brush.mode}
-              onClick={() => {
-                setBrush((b) => ({ ...b, mode: w.id }));
-                if (w.id !== 'paint' && (panel === 'wear' || panel === 'recipe' || panel === 'parts')) setPanel(null);
-                if (w.id !== 'bones' && panel === 'template') setPanel(null);
-              }}
+              onClick={() => pickWorkspace(w.id)}
             >
               {w.label}
             </button>
@@ -342,7 +450,7 @@ export function App({ clay }: { clay: Clay }) {
         <div class="top-actions">
           <button onClick={() => act(() => clay.run('undo'))} disabled={!clay.canUndo} title="Undo (two-finger tap)">Undo</button>
           <button onClick={() => act(() => clay.run('redo'))} disabled={!clay.canRedo} title="Redo (three-finger tap)">Redo</button>
-          <button class={panel === 'script' ? 'on' : ''} onClick={() => togglePanel('script')} aria-pressed={panel === 'script'}>Script</button>
+          {advanced && <button class={panel === 'script' ? 'on' : ''} onClick={() => togglePanel('script')} aria-pressed={panel === 'script'}>Script</button>}
           <div class="menu-wrap">
             <button onClick={() => setMenuOpen((o) => !o)} aria-expanded={menuOpen}>File</button>
             {menuOpen && (
@@ -380,11 +488,20 @@ export function App({ clay }: { clay: Clay }) {
                 <button role="menuitem" onClick={openFile} disabled={busy}>Open .clay…</button>
                 <button role="menuitem" onClick={saveFile} disabled={busy}>Save .clay</button>
                 <button role="menuitem" onClick={() => { setMenuOpen(false); setPanel('godot'); }}>Godot tips…</button>
+                <button role="menuitem" onClick={() => { setMenuOpen(false); setPanel('learn'); }}>Learn with a project…</button>
                 <button role="menuitem" onClick={() => { setMenuOpen(false); setPanel('claude'); }}>Connect to Claude…</button>
+                <div class="level-switch" role="group" aria-label="Simple or Advanced">
+                  {(['simple', 'advanced'] as const).map((l) => (
+                    <button key={l} class={level === l ? 'on' : ''} aria-pressed={level === l} onClick={() => setLevel(l)}>
+                      {l === 'simple' ? 'Simple' : 'Advanced'}
+                    </button>
+                  ))}
+                </div>
+                <p class="muted small menu-note">{advanced ? 'All tools, the script, material editing and export options.' : 'Fewer tools, nothing to get lost in. Advanced shows everything.'}</p>
               </div>
             )}
           </div>
-          <button class="primary" onClick={sendToGame} disabled={busy || !model.mesh}>Send to game</button>
+          <button class="primary" data-guide="send" onClick={() => togglePanel('send')} disabled={busy || !model.mesh}>Send to game</button>
         </div>
         {bridgeStatus === 'connected' && (
           <button class="claude-chip" onClick={() => setPanel('claude')} title="Claude Desktop or Claude Code can use Clay">Claude connected</button>
@@ -400,6 +517,7 @@ export function App({ clay }: { clay: Clay }) {
       <aside class="toolbar" aria-label={painting ? 'Paint tools' : boning ? 'Bones tools' : 'Sculpt tools'}>
         <button
           class={`tool new-shape ${shapesOpen ? 'active' : ''}`}
+          data-guide="new-shape"
           aria-expanded={shapesOpen}
           onClick={() => setShapesOpen((o) => !o)}
           title="Start from a basic shape"
@@ -413,42 +531,7 @@ export function App({ clay }: { clay: Clay }) {
           <span>New shape</span>
         </button>
         <div class="toolbar-divider" />
-        {painting && PAINT_TOOL_IDS.map((t, i) => (
-          <button
-            key={t}
-            class={`tool ${brush.paintTool === t ? 'active' : ''}`}
-            aria-pressed={brush.paintTool === t}
-            onClick={() => setBrush((b) => ({ ...b, paintTool: t }))}
-            title={`${PAINT_TOOL_LABELS[t]}: ${PAINT_TOOL_HINTS[t]} (${i + 1})`}
-          >
-            <PaintToolIcon tool={t} />
-            <span>{PAINT_TOOL_LABELS[t]}</span>
-          </button>
-        ))}
-        {boning && BONE_TOOL_IDS.map((t, i) => (
-          <button
-            key={t}
-            class={`tool ${brush.boneTool === t ? 'active' : ''}`}
-            aria-pressed={brush.boneTool === t}
-            onClick={() => setBrush((b) => ({ ...b, boneTool: t }))}
-            title={`${BONE_TOOL_LABELS[t]}: ${BONE_TOOL_HINTS[t]} (${i + 1})`}
-          >
-            <BoneToolIcon tool={t} />
-            <span>{BONE_TOOL_LABELS[t]}</span>
-          </button>
-        ))}
-        {!painting && !boning && TOOLS.map((t, i) => (
-          <button
-            key={t}
-            class={`tool ${brush.tool === t ? 'active' : ''}`}
-            aria-pressed={brush.tool === t}
-            onClick={() => setBrush((b) => ({ ...b, tool: t }))}
-            title={`${TOOL_LABELS[t]}: ${TOOL_HINTS[t]} (${i + 1})`}
-          >
-            <ToolIcon tool={t} />
-            <span>{TOOL_LABELS[t]}</span>
-          </button>
-        ))}
+        {toolButtons(() => setSheet(null))}
       </aside>
 
       <main
@@ -471,6 +554,7 @@ export function App({ clay }: { clay: Clay }) {
               {SHAPE_NAMES.map((s) => (
                 <button
                   key={s}
+                  data-guide={`shape-${s}`}
                   class={model.shape === s ? 'on' : ''}
                   onClick={() => {
                     setShapesOpen(false);
@@ -483,14 +567,15 @@ export function App({ clay }: { clay: Clay }) {
               ))}
             </div>
             {model.mesh && <p class="muted">Your current model stays in the history: undo brings it back.</p>}
+            {!guide && (
+              <div class="learn-cta">
+                <span class="muted">New here?</span>
+                <button data-guide="learn" onClick={() => { setShapesOpen(false); setPanel('learn'); }}>Learn with a project</button>
+              </div>
+            )}
           </section>
         )}
-        <div class="meter green" title={info.text}>
-          <span class="dot" />
-          {model.mesh
-            ? `${model.triangles.toLocaleString('en')} sculpt · ${info.game_triangles.toLocaleString('en')} in game`
-            : 'No model'}
-        </div>
+        <ReadyMeter clay={clay} act={act} open={meterOpen} onOpen={setMeterOpen} />
         <HistoryBar clay={clay} onError={(m) => showToast(m, true)} />
         {boning && model.mesh && (!model.rig || panel === 'template') && !shapesOpen && (
           <TemplatePicker
@@ -514,6 +599,52 @@ export function App({ clay }: { clay: Clay }) {
         )}
         {panel === 'godot' && <GodotTips onClose={() => setPanel(null)} />}
         {panel === 'claude' && <ClaudePanel status={bridgeStatus} log={bridgeLog} onToggle={toggleBridge} onClose={() => setPanel(null)} />}
+        {panel === 'send' && model.mesh && (
+          <SendPanel clay={clay} act={act} level={level} busy={busy} onSend={sendToGame} onClose={() => setPanel(null)} />
+        )}
+        {panel === 'learn' && (
+          <GuidePicker
+            onClose={() => setPanel(null)}
+            onStart={(id) => {
+              setPanel(null);
+              setGuide({ id, step: 0 });
+            }}
+          />
+        )}
+        {guide && guideCtx && (
+          <GuideCard
+            guideId={guide.id}
+            step={guide.step}
+            ctx={guideCtx}
+            onStep={(step) => setGuide({ id: guide.id, step: Math.max(0, Math.min(step, GUIDES.find((g) => g.id === guide.id)!.steps.length)) })}
+            onStop={() => setGuide(null)}
+          />
+        )}
+        {card && <ToolCard tool={card} onClose={() => setCard(null)} />}
+        {quick && (
+          <QuickMenu
+            x={quick.x}
+            y={quick.y}
+            tools={quick.tools ? <div class="quick-tools">{toolButtons(() => setQuick(null))}</div> : null}
+            onPick={() => {
+              setQuick(null);
+              act(() => {
+                const picked = clay.run('paint.pick', { at: quick.point }) as { color: string; material: string };
+                const paint = isPresetName(picked.material) && picked.material !== 'clay' ? picked.material : picked.color;
+                if (isHexColor(paint)) setCustomColor(paint);
+                setBrush((b) => ({ ...b, paint }));
+                showToast(`Picked ${isPresetName(paint) ? PRESET_LABELS[paint] : paint}. Paint with it in Paint.`);
+              });
+            }}
+            onTools={() => setQuick({ ...quick, tools: true })}
+            onCentre={() => {
+              viewport.current?.lookAt(quick.point);
+              setQuick(null);
+            }}
+            onClose={() => setQuick(null)}
+          />
+        )}
+        <Tips ctx={{ mode: brush.mode, hasModel: !!model.mesh, portraitPhone, steps: project.steps.length }} paused={!!guide || !!panel || shapesOpen || !!card || !!quick} />
         {panel === 'parts' && model.mesh && (
           <PartsPanel clay={clay} act={act} paint={brush.paint} naming={naming} onNamePart={setNaming} onClose={() => { setNaming(null); setPanel(null); }} />
         )}
@@ -554,28 +685,30 @@ export function App({ clay }: { clay: Clay }) {
             </button>
             <button
               class="side"
+              data-guide="whole-model"
               disabled={!model.mesh}
               onClick={() => act(() => clay.run('paint.all', { color: brush.paint }), `Whole model painted ${paintName}.`)}
               title="Paint the whole model with the chosen material or colour"
             >
               Whole model
             </button>
-            <button
+            {advanced && <button
               class={`side ${panel === 'recipe' ? 'on' : ''}`}
               disabled={!isPresetName(brush.paint)}
               onClick={() => togglePanel('recipe')}
               title="Change this material's colours and shine"
             >
               Edit material
-            </button>
-            <button class={`side ${panel === 'wear' ? 'on' : ''}`} disabled={!model.mesh} onClick={() => togglePanel('wear')} title="Dirt, worn edges and grime in one tap">
+            </button>}
+            <button class={`side ${panel === 'wear' ? 'on' : ''}`} data-guide="wear" disabled={!model.mesh} onClick={() => togglePanel('wear')} title="Dirt, worn edges and grime in one tap">
               Wear…
             </button>
-            <button class={`side ${panel === 'parts' ? 'on' : ''}`} disabled={!model.mesh} onClick={() => togglePanel('parts')} title="Named parts: paint a whole part in one tap">
+            {advanced && <button class={`side ${panel === 'parts' ? 'on' : ''}`} disabled={!model.mesh} onClick={() => togglePanel('parts')} title="Named parts: paint a whole part in one tap">
               Parts…
-            </button>
+            </button>}
             <button
               class={`side toggle ${project.settings.symmetry ? 'on' : ''}`}
+              data-guide="mirror"
               aria-pressed={project.settings.symmetry}
               onClick={() => act(() => clay.run('symmetry', { on: !project.settings.symmetry }))}
               title="Mirror paint across the middle (left and right)"
@@ -634,6 +767,7 @@ export function App({ clay }: { clay: Clay }) {
         </button>
         <button
           class={`side toggle ${project.settings.symmetry ? 'on' : ''}`}
+              data-guide="mirror"
           aria-pressed={project.settings.symmetry}
           onClick={() => act(() => clay.run('symmetry', { on: !project.settings.symmetry }))}
           title="Mirror strokes across the middle (left and right)"
@@ -645,6 +779,7 @@ export function App({ clay }: { clay: Clay }) {
           {DETAILS.map((d) => (
             <button
               key={d}
+              data-guide={`detail-${d}`}
               class={model.detail === d ? 'on' : ''}
               aria-pressed={model.detail === d}
               disabled={!model.mesh || !detailAllowed(d)}
@@ -671,6 +806,20 @@ export function App({ clay }: { clay: Clay }) {
         </>
         )}
       </aside>
+
+      <nav class="phonebar" aria-label="Workspaces and tool">
+        {WORKSPACES.map((w) => (
+          <button key={w.id} data-guide={`tab-${w.id}`} class={`tab ${w.id === brush.mode ? 'active' : ''}`} aria-pressed={w.id === brush.mode} onClick={() => { pickWorkspace(w.id); setSheet(null); }}>
+            {w.label}
+          </button>
+        ))}
+        <button class={`phone-tool ${sheet === 'tools' ? 'on' : ''}`} aria-expanded={sheet === 'tools'} onClick={() => setSheet((x) => (x === 'tools' ? null : 'tools'))}>
+          {currentTool} ▴
+        </button>
+        <button class={`phone-brush ${sheet === 'brush' ? 'on' : ''}`} aria-expanded={sheet === 'brush'} onClick={() => setSheet((x) => (x === 'brush' ? null : 'brush'))}>
+          More ▴
+        </button>
+      </nav>
 
       {toast && (
         <div class={`toast ${toast.error ? 'error' : ''}`} role="status" onClick={() => setToast(null)}>
@@ -736,6 +885,7 @@ function BonesSidebar({ clay, brush, setBrush, act, panel, togglePanel, onCentre
       </button>
       <button
         class={`side ${rig && !skinFresh ? 'primary-side' : ''}`}
+        data-guide="autoskin"
         disabled={!rig}
         onClick={() => act(() => clay.run('bones.autoskin'), 'Skin ready. Try Pose test: drag a hand or foot.')}
         title="Work out which bone moves which part of the model (adds a checkpoint first)"

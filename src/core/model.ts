@@ -7,7 +7,7 @@ import {
 } from './mesh/paint';
 import { SculptMesh, type Delta, type PaintDelta } from './mesh/SculptMesh';
 import {
-  WeightStroke, autoSkin, boneIndex, fitJoints, isTemplateName, makeRig, moveJoint, revertWeights, subdivideWeights,
+  WeightStroke, autoSkin, boneIndex, cloneRig, fitJoints, isTemplateName, makeRig, moveJoint, revertWeights, subdivideWeights,
   type Rig, type WeightDelta, type WeightStrokeOptions,
 } from './rig';
 import {
@@ -112,6 +112,32 @@ export class Engine {
         }
         // Skin weights follow the new points (each the average of the two it sits between).
         this.state = { ...before, detail: level, mesh: new SculptMesh(raw), rig: rig ? { ...rig, weights } : null, regions };
+        return { kind: 'model', model: before, bytes: before.mesh?.byteSize ?? 0 };
+      }
+      case 'move': {
+        // Shift the whole model (and its bones), e.g. to stand it on the ground.
+        const mesh = this.requireMesh('move');
+        const by = step.args.by as Vec3;
+        if (!Array.isArray(by) || by.length !== 3 || !by.every((n) => Number.isFinite(n))) throw new StepError('move: "by" must be [x, y, z] in metres.');
+        const before = this.state;
+        const raw = mesh.copyRaw();
+        for (const arr of [raw.positions, raw.base!]) {
+          for (let i = 0; i < arr.length; i += 3) {
+            arr[i] += by[0];
+            arr[i + 1] += by[1];
+            arr[i + 2] += by[2];
+          }
+        }
+        let rig = before.rig;
+        if (rig) {
+          rig = cloneRig(rig);
+          for (let i = 0; i < rig.joints.length; i += 3) {
+            rig.joints[i] += by[0];
+            rig.joints[i + 1] += by[1];
+            rig.joints[i + 2] += by[2];
+          }
+        }
+        this.state = { ...before, mesh: new SculptMesh(raw), rig };
         return { kind: 'model', model: before, bytes: before.mesh?.byteSize ?? 0 };
       }
       case 'sculpt': {
@@ -335,7 +361,7 @@ export class Engine {
 
 /** Check and normalise sculpt arguments (shared by the command and replay). */
 export function strokeOptions(args: Record<string, unknown>): StrokeOptions {
-  if (!isTool(args.tool)) throw new StepError('sculpt: "tool" must be add, carve, smooth, grab, flatten or pinch.');
+  if (!isTool(args.tool)) throw new StepError('sculpt: "tool" must be add, carve, smooth, grab, flatten, pinch or reset.');
   return {
     tool: args.tool,
     radius: args.radius as number,

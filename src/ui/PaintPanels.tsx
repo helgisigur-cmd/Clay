@@ -23,6 +23,7 @@ export function Palette({ clay, paint, customColor, onPaint }: { clay: Clay; pai
             role="radio"
             aria-checked={paint === name}
             class={`chip ${paint === name ? 'on' : ''}`}
+            data-guide={`paint-${name}`}
             onClick={() => onPaint(name)}
             title={`${PRESET_LABELS[name]}: colour and shine in one`}
           >
@@ -84,6 +85,7 @@ export function WearPanel({ clay, act, onClose }: { clay: Clay; act: Act; onClos
           </label>
           <button
             class="primary-btn"
+            data-guide={`wear-${effect}`}
             disabled={!clay.model.mesh}
             onClick={() => act(() => clay.run('paint.wear', { effect, amount: amounts[effect] }), `${WEAR_LABELS[effect]} applied.`)}
           >

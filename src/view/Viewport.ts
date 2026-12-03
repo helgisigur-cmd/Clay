@@ -41,6 +41,8 @@ export interface BrushSettings {
 
 /** A finger that lands and a second one within this time is a camera gesture, not a stroke. */
 const GESTURE_GRACE_MS = 250;
+/** A finger held this long without moving opens the quick menu. */
+const LONG_PRESS_MS = 550;
 /** While stroking, the picking structure catches up at most this often. */
 const PICK_REFRESH_MS = 40;
 
@@ -60,6 +62,8 @@ export class Viewport {
   onPenSeen: (() => void) | null = null;
   /** The eyedropper picked this colour (and material) off the model. */
   onPick: ((pick: { color: string; material: string }) => void) | null = null;
+  /** A finger held still on the model: show the quick menu there. */
+  onLongPress: ((at: { x: number; y: number; point: [number, number, number] }) => void) | null = null;
   /** A tap tool failed; the message is for the person. */
   onError: ((message: string) => void) | null = null;
 
@@ -82,6 +86,8 @@ export class Viewport {
     tool: Tool;
     grabPlane: THREE.Plane | null;
   } | null = null;
+  /** A press that may become a long press (the quick menu), until the finger moves. */
+  private hold: { x: number; y: number; timer: number } | null = null;
   /** A fill or eyedropper tap waiting for the finger to lift (a second finger cancels it). */
   private tap: { tool: 'fill' | 'pick' | 'once'; point: THREE.Vector3; started: number } | null = null;
 
@@ -240,6 +246,7 @@ export class Viewport {
     if (this.brush.mode === 'bones') return this.bonesStart(e);
     const hit = this.pick(e, 0);
     if (!hit) return false;
+    this.startHold(e, hit.point);
 
     if (this.brush.mode === 'paint') {
       const b = this.brush;
@@ -358,6 +365,13 @@ export class Viewport {
     this.requestFrame();
   }
 
+  /** Where a point of the model is on screen (client pixels), for tests and guided tours. */
+  pointOnScreen(p: [number, number, number]): { x: number; y: number } {
+    const s = new THREE.Vector3(...p).project(this.camera);
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    return { x: rect.left + ((s.x + 1) / 2) * rect.width, y: rect.top + ((1 - s.y) / 2) * rect.height };
+  }
+
   /** Where a joint's handle is on screen (client pixels), for tests and guided tours. */
   jointOnScreen(name: string): { x: number; y: number } | null {
     const rig = this.clay.model.rig;
@@ -398,7 +412,37 @@ export class Viewport {
     this.bones.update(bonesMode ? rig : null, fixup ? new Map() : this.clay.pose, this._brush.bone, size, override);
   }
 
+  /** Held still for a moment: undo the dab it made and open the quick menu. */
+  private startHold(e: PointerEvent, point: THREE.Vector3): void {
+    this.endHold();
+    if (!this.onLongPress) return;
+    const at = { x: e.clientX, y: e.clientY };
+    const timer = window.setTimeout(() => {
+      this.hold = null;
+      if (this.stroke) {
+        this.stroke = null;
+        this.clay.cancelStroke();
+      }
+      this.tap = null;
+      this.cursor.visible = false;
+      this.requestFrame();
+      this.onLongPress?.({ ...at, point: [point.x, point.y, point.z] });
+    }, LONG_PRESS_MS);
+    this.hold = { ...at, timer };
+  }
+
+  private endHold(): void {
+    if (this.hold) clearTimeout(this.hold.timer);
+    this.hold = null;
+  }
+
+  /** Centre the view on a point of the model (from the quick menu). */
+  lookAt(point: [number, number, number]): void {
+    this.controls.lookAt(new THREE.Vector3(...point));
+  }
+
   private strokeMove(e: PointerEvent): void {
+    if (this.hold && Math.hypot(e.clientX - this.hold.x, e.clientY - this.hold.y) > 8) this.endHold();
     if (this.drag) {
       this.dragMove(e);
       return;
@@ -425,6 +469,7 @@ export class Viewport {
   }
 
   private strokeEnd(): void {
+    this.endHold();
     if (this.drag) {
       this.dragEnd(false);
       return;
@@ -462,6 +507,7 @@ export class Viewport {
   }
 
   private strokeInterrupt(): void {
+    this.endHold();
     if (this.drag) {
       this.dragEnd(true);
       return;

@@ -4,14 +4,16 @@ A beginner 3D asset tool for tablets and phones: sculpt, paint and rig a simple
 model, then send it straight to Godot as a `.glb`. Built as an installable web
 app (PWA) with three.js, TypeScript and Preact.
 
-**Status: Phase 4 (AI connection).** Sculpt (six tools, mirror, detail levels, a
-history you can scrub, the Run Script panel), Paint (brush, fill,
-eyedropper, soften, nine material presets, smart wear) and Bones (skeleton
-templates with Godot's humanoid bone names, joint handles, auto-skin, a pose
-test and a fix-up brush). Claude can work in Clay through a small MCP server
-(Claude Desktop or Claude Code on the same computer), and named parts, "make
-from words" and mood-based paint work for people and Claude alike. Export
-simplifies to the game budget and keeps the paint and the skeleton.
+**Status: all five phases of the plan are built.** Sculpt (seven tools,
+mirror, detail levels, a history you can scrub, the Run Script panel), Paint
+(brush, fill, eyedropper, soften, nine material presets, smart wear) and Bones
+(skeleton templates with Godot's humanoid bone names, joint handles, auto-skin,
+a pose test and a fix-up brush). Claude can work in Clay through a small MCP
+server (Claude Desktop or Claude Code on the same computer). For beginners:
+guided projects, tool cards, fading tips, Simple/Advanced, a game-ready meter
+with one-tap fixes, and a quick menu on the model. Export simplifies to the
+game budget and keeps the paint (or bakes it into a texture), the skeleton,
+and optionally two lighter versions.
 
 ## Run it
 
@@ -43,9 +45,22 @@ Safari and choose **Share → Add to Home Screen** to install it.
 | Three-finger tap | Redo |
 | One finger / stylus drag **on the model** | Use the current tool |
 | Mouse: left drag, right drag, wheel | Tool on the model or orbit; pan; zoom |
-| Keys 1–6, `[` `]`, Ctrl+Z / Shift+Ctrl+Z | Pick tool, brush size, undo / redo |
+| Keys 1–7, `[` `]`, Ctrl+Z / Shift+Ctrl+Z | Pick tool, brush size, undo / redo |
+| Hold a tool button | A 3-second clip and one sentence on what it does |
+| Hold a finger still on the model | Quick menu: pick colour here, change tool, centre view here |
 
-**Sculpt tools:** Add clay, Carve, Smooth, Grab, Flatten, Pinch. Size and
+**Simple and Advanced.** New people start in **Simple** (File menu to
+switch): fewer tools (no Grab, Pinch or Fix-up), no Script, no material
+editing, no named Parts, no export options. **Advanced** shows everything.
+
+**Learn with a project** (File menu, or "New here?" in the shape picker)
+walks through four small projects — a rock, a crate full of earth, a simple
+face, a sailor with bones — one step at a time; each step lights up the one
+button it needs and moves on by itself when it is done. Short **tips** show
+up a couple of times ever and fade out.
+
+**Sculpt tools:** Add clay, Carve, Smooth, Grab, Flatten, Pinch, and **Reset
+area**, which brushes a spoiled part back towards the starting shape. Size and
 Strength sliders sit on the right edge; a stylus's pressure sets the strength.
 Hold **Hold to carve** with your thumb to turn Add into Carve while stroking.
 **Mirror** copies strokes across the middle. **Detail** (Low / Med / High)
@@ -78,7 +93,14 @@ T-pose body to start a character from.
 The **history slider** at the bottom scrubs back and forward through every
 step. Starting a new change from an earlier point drops the later steps.
 
-**Send to game** writes `<project name>.glb`, simplified to the game budget
+The **game-ready meter** (top left) is green when the model will just work in
+a game, yellow when something is worth a look (bones without skin, a figure
+on the prop budget, much more detail than the budget keeps, off-centre), red
+when it floats above the ground or sinks into it. Tap it to see why; each
+problem with an easy fix has a one-tap button (e.g. **Stand it on the ground**).
+
+**Send to game** opens a short panel (meter, budget, and in Advanced the
+export options), then writes `<project name>.glb`, simplified to the game budget
 (meshoptimizer), with sharp edges kept sharp: metres, origin at the base,
 front facing +Z, mesh named after the project. On a tablet it opens the share sheet
 (Save to Files, a synced cloud folder); on a desktop it downloads. Put it in
@@ -88,6 +110,17 @@ vertex colour (`COLOR_0`), a skinned model carries its skeleton and weights
 roughness and metalness (`earth_crate_wet_wood`, …). **File → Godot tips**
 has a short import checklist; if a model ever shows up white in Godot, turn on
 the material's *Vertex Color → Use as Albedo*.
+
+In Advanced, **Paint: baked into a texture** (512–2048) puts the paint into a
+PNG inside the .glb instead of on the corners, so painted detail the lighter
+game mesh would lose survives. The layout is simple (each triangle gets its
+own small patch, not an xatlas unwrap), so close up you may see faint seams.
+**Two lighter versions** also writes `_lod1` and `_lod2` files at a half and a
+quarter of the triangles (Godot also makes its own LODs on import).
+
+**On a phone** held upright the model fills the screen and one bar at the
+bottom holds the workspace tabs, the current tool and **More** (sliders and
+buttons slide up). Sideways is best: tools left, brush right.
 
 Work autosaves on the device (IndexedDB). **Save .clay** downloads the project
 as readable JSON: settings plus the list of steps.
@@ -185,6 +218,9 @@ Shapes: `crate`, `cube`, `sphere`, `cylinder`, `plank`, `figure`, `animal`. Tool
 `bones.weights`, `bones.pose`, `bones.rest`, `bones.suggest`. Parts: `region.part`,
 `region.box`, `region.sphere`, `region.bones`, `region.delete`, `region.list`,
 `paint.region`, `paint.swap`, `sculpt.region`. Words: `make`, `paint.mood`.
+Checking: `check()` is the game-ready meter; `ground(centre=true)` and
+`move(by=[x, y, z])` move the whole model (bones too). `export(bake=1024,
+lods=true)` bakes the paint and adds lighter versions.
 Seeing: `screenshot`, `describe`. `export(budget="character")` overrides the
 project budget for one export. Budgets: `prop` (3,000 triangles),
 `character` (10,000), `hero` (25,000).

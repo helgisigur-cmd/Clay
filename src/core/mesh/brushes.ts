@@ -1,7 +1,7 @@
 import type { Delta, SculptMesh } from './SculptMesh';
 
-export type Tool = 'add' | 'carve' | 'smooth' | 'grab' | 'flatten' | 'pinch';
-export const TOOLS: Tool[] = ['add', 'carve', 'smooth', 'grab', 'flatten', 'pinch'];
+export type Tool = 'add' | 'carve' | 'smooth' | 'grab' | 'flatten' | 'pinch' | 'reset';
+export const TOOLS: Tool[] = ['add', 'carve', 'smooth', 'grab', 'flatten', 'pinch', 'reset'];
 
 export function isTool(value: unknown): value is Tool {
   return typeof value === 'string' && (TOOLS as string[]).includes(value);
@@ -28,6 +28,7 @@ const ADD_RATE = 0.05; // of the radius
 const SMOOTH_RATE = 0.5;
 const FLATTEN_RATE = 0.3;
 const PINCH_RATE = 0.12;
+const RESET_RATE = 0.3;
 const SPACING = 0.25; // of the radius
 
 /** Round to 0.01 mm so a stroke replays exactly as it was drawn. */
@@ -203,6 +204,14 @@ function applyDab(mesh: SculptMesh, tool: Tool, centers: number[][], radius: num
         const dist = (p[i] - cx) * n[0] + (p[i + 1] - cy) * n[1] + (p[i + 2] - cz) * n[2];
         const t = -dist * Math.min(1, strength * weights[k] * FLATTEN_RATE);
         add(verts[k], n[0] * t, n[1] * t, n[2] * t);
+      }
+    } else if (tool === 'reset') {
+      // Back towards the starting shape (as it was at New shape or the last Detail).
+      const b = mesh.base;
+      for (let k = 0; k < verts.length; k++) {
+        const i = verts[k] * 3;
+        const t = Math.min(1, strength * weights[k] * RESET_RATE);
+        add(verts[k], (b[i] - p[i]) * t, (b[i + 1] - p[i + 1]) * t, (b[i + 2] - p[i + 2]) * t);
       }
     } else if (tool === 'pinch') {
       for (let k = 0; k < verts.length; k++) {

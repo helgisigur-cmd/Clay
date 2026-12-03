@@ -20,6 +20,8 @@ export interface RawMesh {
   surface?: Float32Array;
   /** Material preset id per vertex (see paint.ts). */
   matIds?: Uint8Array;
+  /** Where each point was in the starting shape (for the Reset brush); defaults to positions. */
+  base?: Float32Array;
   /** After subdivide: the two old vertices each new vertex sits between (pairs, for vertices from the old count on). */
   parents?: Uint32Array;
 }

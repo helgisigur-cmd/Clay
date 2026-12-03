@@ -95,6 +95,13 @@ export function ToolIcon({ tool }: { tool: Tool }) {
             <path d="M6 4l3 3M18 4l-3 3" />
           </>
         )}
+        {tool === 'reset' && (
+          <>
+            <path d="M5 12a7 7 0 1 0 2.1-5" />
+            <path d="M5 4v4h4" />
+            <path d="M9 14c1-1.5 2-2 3-2s2 .5 3 2" />
+          </>
+        )}
       </g>
     </svg>
   );

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { exportGlb } from './exportGlb';
+import { gameReady, groundOffset, type ReadyIssue, type ReadyLevel, type ReadyReport } from './gameReady';
 import { TOOLS, isTool, quantize, type PathPoint, type Stroke, type Tool } from './mesh/brushes';
 import {
   PRESETS, PRESET_LABELS, PRESET_NAMES, WEAR_EFFECTS, WEAR_LABELS, cleanRecipe, isHexColor, isPresetName, isWearEffect,
@@ -514,7 +515,7 @@ const list: CommandDef[] = [
     name: 'sculpt',
     summary:
       'Brush along a path of [x, y, z] points (metres). Points are snapped onto the surface. ' +
-      'Tools: add, carve, smooth, grab (path = [from, to]), flatten, pinch. strength 0..1. ' +
+      'Tools: add, carve, smooth, grab (path = [from, to]), flatten, pinch, reset (back towards the starting shape). strength 0..1. ' +
       'symmetry mirrors across x = 0 (default: the project setting).',
     usage: 'sculpt("carve", path=[[0.1, 0.3, 0.2], [0.12, 0.25, 0.22]], radius=0.01, strength=0.6)',
     params: ['tool', 'path', 'radius', 'strength', 'symmetry'],
@@ -1260,14 +1261,55 @@ const list: CommandDef[] = [
     summary:
       'Make a game-ready .glb for Godot, simplified to the budget (prop, character, hero; default: the project\'s). ' +
       'Returns a promise of { fileName, data, triangles, bones, notes }.',
-    usage: 'export(budget="prop")',
-    params: ['budget'],
+    usage: 'export(budget="prop", bake=1024, lods=true)',
+    params: ['budget', 'bake', 'lods'],
     run(clay, args) {
-      unknownKeys('export', args, ['budget']);
+      unknownKeys('export', args, ['budget', 'bake', 'lods']);
       if (!clay.model.geometry) throw new CommandError('export: there is no model yet. Start from a shape first.');
       const budget = args.budget ?? clay.project.settings.budget;
       if (typeof budget !== 'string' || !(budget in BUDGET_TRIANGLES)) throw new CommandError('export: "budget" must be prop, character or hero.');
-      return exportGlb(clay.model, clay.project.name, BUDGET_TRIANGLES[budget as Budget]);
+      const bake = args.bake === undefined || args.bake === false || args.bake === 0 ? undefined : args.bake === true ? 1024 : args.bake;
+      if (bake !== undefined && (typeof bake !== 'number' || ![256, 512, 1024, 2048, 4096].includes(bake))) {
+        throw new CommandError('export: "bake" is the texture size: 256, 512, 1024, 2048 or 4096 (or true for 1024).');
+      }
+      return exportGlb(clay.model, clay.project.name, BUDGET_TRIANGLES[budget as Budget], { bake, lods: args.lods === true });
+    },
+  },
+  {
+    name: 'move',
+    summary: 'Move the whole model (and its bones) by [x, y, z] metres.',
+    usage: 'move(by=[0, 0.1, 0])',
+    params: ['by'],
+    run(clay, args) {
+      unknownKeys('move', args, ['by']);
+      requireModel(clay, 'move');
+      if (!isPoint(args.by)) throw new CommandError('move: "by" must be [x, y, z] in metres.');
+      const by = roundVec(args.by as number[]).map((v) => quantize(v));
+      clay.pushStep({ cmd: 'move', args: { by } });
+      return { moved: by };
+    },
+  },
+  {
+    name: 'ground',
+    summary: 'Stand the model on the ground (its lowest point at y = 0); centre=true also centres it over x = 0, z = 0.',
+    usage: 'ground(centre=true)',
+    params: ['centre'],
+    run(clay, args) {
+      unknownKeys('ground', args, ['centre', 'center']);
+      requireModel(clay, 'ground');
+      const by = groundOffset(clay.model, args.centre === true || args.center === true).map((v) => quantize(v));
+      if (by.every((v) => v === 0)) return { moved: [0, 0, 0], note: 'It already stands on the ground.' };
+      clay.pushStep({ cmd: 'move', args: { by } });
+      return { moved: by };
+    },
+  },
+  {
+    name: 'check',
+    summary: 'The game-ready meter: green, yellow or red, with what is wrong and the command that fixes each thing.',
+    usage: 'check()',
+    params: [],
+    run(clay) {
+      return gameReady(clay.model, clay.project.settings.budget);
     },
   },
   {
@@ -1314,7 +1356,9 @@ export interface Description {
   budget: Budget;
   budget_triangles: number;
   game_triangles: number;
-  game_ready: 'green' | 'empty';
+  game_ready: ReadyLevel;
+  /** What keeps it from green, and how to fix each thing. */
+  issues: ReadyIssue[];
   /** Share of the surface painted with each material, largest first. */
   materials: { material: PresetName; share: number }[];
   /** Named regions: share of the model, box (metres) and the materials on them. */
@@ -1359,6 +1403,7 @@ export function describe(clay: Clay): Description {
     })
     : [];
   const partText = parts.length ? ` Parts: ${parts.map((p) => `${p.name} (${p.materials.join('/') || 'empty'})`).join(', ')}.` : '';
+  const ready = gameReady(model, project.settings.budget);
   const rig = model.rig;
   const bones = rig ? { template: rig.template, count: rig.names.length, skin: (!rig.weights ? 'none' : rig.stale ? 'stale' : 'ready') as 'none' | 'ready' | 'stale' } : null;
   const boneText = bones
@@ -1369,7 +1414,7 @@ export function describe(clay: Clay): Description {
     ? `"${project.name}": started from ${/^[aeiou]/.test(model.shape) ? "an" : "a"} ${model.shape}; now ${size.map((n) => n.toFixed(2)).join(' × ')} m (w × h × d), ` +
       `x ${round(box.min.x)}..${round(box.max.x)}, y ${round(box.min.y)}..${round(box.max.y)}, z ${round(box.min.z)}..${round(box.max.z)}. ` +
       `${model.triangles.toLocaleString('en')} triangles at ${model.detail} detail; exports at ${game.toLocaleString('en')} ` +
-      `for a ${project.settings.budget} budget.${painted}${partText}${boneText} Symmetry ${project.settings.symmetry ? 'on' : 'off'}. ${project.steps.length} steps.`
+      `for a ${project.settings.budget} budget.${readyText(ready)}${painted}${partText}${boneText} Symmetry ${project.settings.symmetry ? 'on' : 'off'}. ${project.steps.length} steps.`
     : `"${project.name}": empty. Start from a shape.`;
   return {
     name: project.name,
@@ -1382,13 +1427,20 @@ export function describe(clay: Clay): Description {
     budget: project.settings.budget,
     budget_triangles: limit,
     game_triangles: game,
-    game_ready: model.mesh ? 'green' : 'empty',
+    game_ready: ready.level,
+    issues: ready.issues,
     materials,
     parts,
     bones,
     steps: project.steps.length,
     text,
   };
+}
+
+function readyText(r: ReadyReport): string {
+  if (r.level === 'green') return ' Game-ready: green.';
+  if (r.level === 'empty') return '';
+  return ` Game-ready: ${r.level} (${r.issues.map((i) => i.text).join(' ')})`;
 }
 
 /** Short names for the history list. */
@@ -1402,6 +1454,8 @@ export function stepLabel(step: Step): string {
     }
     case 'detail':
       return `Detail: ${String(step.args.level)}`;
+    case 'move':
+      return (step.args.by as number[])[0] === 0 && (step.args.by as number[])[2] === 0 ? 'Stand on ground' : 'Move model';
     case 'paint.brush':
       return `Paint: ${paintLabel(step.args)}`;
     case 'paint.soften':
@@ -1447,6 +1501,7 @@ export const TOOL_LABELS: Record<Tool, string> = {
   grab: 'Grab',
   flatten: 'Flatten',
   pinch: 'Pinch',
+  reset: 'Reset area',
 };
 
 function paintLabel(args: Args): string {

@@ -7,6 +7,8 @@ import type { SculptMesh } from './mesh/SculptMesh';
 import type { Model } from './model';
 import { topFour, type Rig } from './rig';
 import { slugify } from './project';
+import { bakePaint } from './bake';
+import { encodePng } from './png';
 
 export interface GlbFile {
   fileName: string;
@@ -19,6 +21,17 @@ export interface GlbFile {
   bones: number;
   /** Things worth knowing about the file. */
   notes: string[];
+  /** Lighter versions for far away (levels of detail), if asked for. */
+  lods?: GlbFile[];
+}
+
+export interface ExportOptions {
+  /** Bake the paint into a texture this many pixels square (256-4096), instead of colours on the corners. */
+  bake?: number;
+  /** Also make two lighter versions, at a half and a quarter of the triangles. */
+  lods?: boolean;
+  /** Added to the file name (for the lighter versions). */
+  suffix?: string;
 }
 
 /** Edges sharper than this stay sharp in the game; softer ones are smoothed. */
@@ -31,21 +44,33 @@ const CREASE_ANGLE = THREE.MathUtils.degToRad(50);
  * each material preset becomes its own material with its roughness and
  * metalness, so wet wood stays shinier than earth in the game.
  */
-export async function exportGlb(model: Model, projectName: string, budgetTriangles: number): Promise<GlbFile> {
+export async function exportGlb(model: Model, projectName: string, budgetTriangles: number, options: ExportOptions = {}): Promise<GlbFile> {
   if (!model.mesh) throw new Error('There is no model to export yet. Start from a shape first.');
   const name = slugify(projectName);
   const mesh = model.mesh;
 
   const rig = model.rig;
   const skin = rig?.weights ? rig : null;
-  const { geometry, groups } = await simplify(mesh, budgetTriangles, skin);
+  const simple = await simplify(mesh, budgetTriangles, skin);
+  const { groups } = simple;
+  let geometry = simple.geometry;
   const triangles = geometry.index!.count / 3;
+  let png: Uint8Array | null = null;
+  if (options.bake) {
+    const baked = bakePaint(geometry, mesh, options.bake);
+    geometry.dispose();
+    geometry = mergeVertices(baked.geometry);
+    baked.geometry.dispose();
+    geometry.clearGroups();
+    for (const g of simple.geometry.groups) geometry.addGroup(g.start, g.count, g.materialIndex);
+    png = await encodePng(baked.pixels, baked.size, baked.size);
+  }
 
   const materials = groups.map((g) => new THREE.MeshStandardMaterial({
     name: `${name}_${presetName(g.material)}`,
-    // White base: the vertex colours are the colour.
+    // White base: the vertex colours (or the baked texture) are the colour.
     color: 0xffffff,
-    vertexColors: true,
+    vertexColors: !png,
     roughness: g.roughness,
     metalness: g.metalness,
   }));
@@ -91,7 +116,63 @@ export async function exportGlb(model: Model, projectName: string, budgetTriangl
   geometry.dispose();
   for (const m of materials) m.dispose();
   if (!(result instanceof ArrayBuffer)) throw new Error('The exporter did not produce a .glb file.');
-  return { fileName: `${name}.glb`, data: result, triangles, sculptTriangles: mesh.triangleCount, bones, notes };
+  const data = png ? addTexture(result, png) : result;
+  if (png) notes.push(`The paint is baked into a ${options.bake}×${options.bake} texture inside the file.`);
+  const file: GlbFile = { fileName: `${name}${options.suffix ?? ''}.glb`, data, triangles, sculptTriangles: mesh.triangleCount, bones, notes };
+  if (options.lods) {
+    file.lods = [];
+    for (const [k, share] of [[1, 2], [2, 4]]) {
+      const lighter = await exportGlb(model, projectName, Math.max(100, Math.floor(budgetTriangles / share)), {
+        bake: options.bake ? Math.max(256, options.bake / share) : undefined,
+        suffix: `_lod${k}`,
+      });
+      file.lods.push(lighter);
+    }
+  }
+  return file;
+}
+
+/**
+ * Put a PNG into a .glb as every material's base colour texture. (three's
+ * exporter needs a canvas for that, which is not there in tests or workers.)
+ */
+function addTexture(glb: ArrayBuffer, png: Uint8Array): ArrayBuffer {
+  const view = new DataView(glb);
+  const jsonLength = view.getUint32(12, true);
+  const json = JSON.parse(new TextDecoder().decode(new Uint8Array(glb, 20, jsonLength)));
+  const binStart = 20 + jsonLength;
+  const binLength = binStart < glb.byteLength ? view.getUint32(binStart, true) : 0;
+  const bin = new Uint8Array(glb, binStart + 8, binLength);
+  const pad4 = (n: number) => (n + 3) & ~3;
+  const newBinLength = pad4(binLength + png.length);
+  json.bufferViews = json.bufferViews ?? [];
+  json.bufferViews.push({ buffer: 0, byteOffset: binLength, byteLength: png.length });
+  json.images = [{ bufferView: json.bufferViews.length - 1, mimeType: 'image/png' }];
+  // Linear filtering with mipmaps; clamp so patches at the image edge do not wrap around.
+  json.samplers = [{ magFilter: 9729, minFilter: 9987, wrapS: 33071, wrapT: 33071 }];
+  json.textures = [{ sampler: 0, source: 0 }];
+  for (const m of json.materials ?? []) {
+    m.pbrMetallicRoughness = { ...(m.pbrMetallicRoughness ?? {}), baseColorTexture: { index: 0, texCoord: 0 } };
+  }
+  json.buffers = [{ byteLength: newBinLength }];
+  const jsonBytes = new TextEncoder().encode(JSON.stringify(json));
+  const jsonPadded = pad4(jsonBytes.length);
+  const total = 12 + 8 + jsonPadded + 8 + newBinLength;
+  const out = new Uint8Array(total);
+  const ov = new DataView(out.buffer);
+  ov.setUint32(0, 0x46546c67, true);
+  ov.setUint32(4, 2, true);
+  ov.setUint32(8, total, true);
+  ov.setUint32(12, jsonPadded, true);
+  ov.setUint32(16, 0x4e4f534a, true);
+  out.set(jsonBytes, 20);
+  out.fill(0x20, 20 + jsonBytes.length, 20 + jsonPadded);
+  const b = 20 + jsonPadded;
+  ov.setUint32(b, newBinLength, true);
+  ov.setUint32(b + 4, 0x004e4942, true);
+  out.set(bin, b + 8);
+  out.set(png, b + 8 + binLength);
+  return out.buffer;
 }
 
 interface MaterialGroup {

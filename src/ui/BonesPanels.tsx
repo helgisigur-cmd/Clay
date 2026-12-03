@@ -29,7 +29,7 @@ export function TemplatePicker({ clay, act, onClose, onPicked }: { clay: Clay; a
       </header>
       <div class="template-grid">
         {[...TEMPLATE_NAMES, 'none' as const].map((t) => (
-          <button key={t} class={current === t ? 'on' : ''} onClick={() => pick(t)} disabled={t === 'none' && !current}>
+          <button key={t} data-guide={`template-${t}`} class={current === t ? 'on' : ''} onClick={() => pick(t)} disabled={t === 'none' && !current}>
             <TemplateIcon template={t} />
             <strong>{t === 'none' ? 'None' : TEMPLATE_LABELS[t]}</strong>
             <span class="muted">{TEMPLATE_HINTS[t]}</span>

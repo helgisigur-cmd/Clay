@@ -107,7 +107,7 @@ export class Bridge {
     const result = await clay.run(command, (job.args.args as Record<string, unknown>) ?? {});
     if (command === 'export') {
       const file = result as GlbFile;
-      return { ...file, data: toBase64(file.data) };
+      return { ...file, data: toBase64(file.data), lods: file.lods?.map((l) => ({ ...l, data: toBase64(l.data) })) };
     }
     return result ?? { ok: true };
   }

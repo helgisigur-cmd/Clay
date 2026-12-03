@@ -76,6 +76,12 @@ export class TouchCamera {
     this.apply();
   }
 
+  /** Turn around a new point (keeps the distance and angle). */
+  lookAt(point: THREE.Vector3): void {
+    this.target.copy(point);
+    this.apply();
+  }
+
   dispose(): void {
     this.element.removeEventListener('pointerdown', this.onDown);
     this.element.removeEventListener('pointermove', this.onMove);

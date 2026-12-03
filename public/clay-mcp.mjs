@@ -22,7 +22,7 @@ import { createInterface } from 'node:readline';
 
 const PORT = Number(process.env.CLAY_PORT || 41847);
 const EXPORT_DIR = resolve(process.env.CLAY_EXPORT_DIR || process.cwd());
-const VERSION = '0.4.0';
+const VERSION = '0.5.0';
 const PROTOCOLS = ['2025-06-18', '2025-03-26', '2024-11-05'];
 
 const log = (...a) => process.stderr.write(`[clay-mcp] ${a.join(' ')}\n`);
@@ -212,6 +212,8 @@ const TOOLS = [
       type: 'object',
       properties: {
         budget: { type: 'string', enum: ['prop', 'character', 'hero'], description: 'Triangle budget: prop 3,000, character 10,000, hero 25,000.' },
+        bake: { type: 'number', enum: [256, 512, 1024, 2048, 4096], description: 'Bake the paint into a texture this many pixels square (keeps painted detail the simplified mesh would lose).' },
+        lods: { type: 'boolean', description: 'Also save two lighter versions (_lod1, _lod2) at a half and a quarter of the triangles.' },
         folder: { type: 'string', description: `Folder to save into (default: ${EXPORT_DIR}).` },
       },
     },
@@ -247,12 +249,22 @@ async function callTool(name, args = {}) {
       return { content: [{ type: 'image', data: m[2], mimeType: m[1] }, { type: 'text', text: `${r.view} view, ${r.width}×${r.height}` }] };
     }
     case 'clay_export': {
-      const r = await ask('run', { command: 'export', args: args.budget ? { budget: args.budget } : {} });
+      const opts = {};
+      if (args.budget) opts.budget = args.budget;
+      if (args.bake) opts.bake = args.bake;
+      if (args.lods) opts.lods = true;
+      const r = await ask('run', { command: 'export', args: opts });
       const folder = resolve(args.folder || EXPORT_DIR);
       await mkdir(folder, { recursive: true });
-      const path = join(folder, r.fileName);
-      await writeFile(path, Buffer.from(r.data, 'base64'));
-      return text({ saved: path, triangles: r.triangles, bones: r.bones, notes: r.notes });
+      const saved = [];
+      for (const f of [r, ...(r.lods || [])]) {
+        const path = join(folder, f.fileName);
+        await writeFile(path, Buffer.from(f.data, 'base64'));
+        saved.push({ path, triangles: f.triangles });
+      }
+      const result = { saved: saved[0].path, triangles: r.triangles, bones: r.bones, notes: r.notes };
+      if (saved.length > 1) result.lighter_versions = saved.slice(1);
+      return text(result);
     }
     default:
       throw new Error(`Unknown tool "${name}".`);

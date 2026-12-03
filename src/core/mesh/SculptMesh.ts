@@ -40,6 +40,8 @@ export class SculptMesh {
   readonly surface: Float32Array;
   /** Material preset per vertex, so export can give each material its own shine. */
   readonly matIds: Uint8Array;
+  /** The starting shape's point positions; the Reset brush pulls back towards them. */
+  readonly base: Float32Array;
   readonly vertexCount: number;
   readonly triangleCount: number;
   /** Average edge length, in metres. */
@@ -90,6 +92,7 @@ export class SculptMesh {
     this.colors = raw.colors ?? new Float32Array(V * 3);
     this.surface = raw.surface ?? new Float32Array(V * 2);
     this.matIds = raw.matIds ?? new Uint8Array(V);
+    this.base = raw.base ?? raw.positions.slice();
     if (!raw.colors) {
       for (let v = 0; v < V; v++) this.colors.set(CLAY_LINEAR, v * 3);
     }
@@ -118,7 +121,7 @@ export class SculptMesh {
 
   /** Bytes held, for the undo memory budget. */
   get byteSize(): number {
-    return this.positions.byteLength * 2 + this.index.byteLength * 3 + this.vertexCount * 41;
+    return this.positions.byteLength * 2 + this.index.byteLength * 3 + this.vertexCount * 53;
   }
 
   // ---- brush support ------------------------------------------------------
@@ -350,6 +353,30 @@ export class SculptMesh {
     return { point: hit.point.clone(), normal };
   }
 
+  private sampleTri = new THREE.Triangle();
+  private sampleBary = new THREE.Vector3();
+  private sampleHit = { point: new THREE.Vector3(), distance: 0, faceIndex: 0 };
+
+  /**
+   * The paint (linear colour) of the surface nearest `point`, blended across
+   * the triangle there. Used to bake the paint into a texture.
+   */
+  sampleColor(point: THREE.Vector3, out: number[]): boolean {
+    this.ensureBvh(0);
+    const hit = this.bvh!.closestPointToPoint(point, this.sampleHit as never);
+    if (!hit) return false;
+    const tri = hit.faceIndex * 3;
+    const ia = this.index[tri], ib = this.index[tri + 1], ic = this.index[tri + 2];
+    const t = this.sampleTri;
+    t.a.fromArray(this.positions, ia * 3);
+    t.b.fromArray(this.positions, ib * 3);
+    t.c.fromArray(this.positions, ic * 3);
+    const w = t.getBarycoord(hit.point, this.sampleBary) ?? this.sampleBary.set(1 / 3, 1 / 3, 1 / 3);
+    const c = this.colors;
+    for (let k = 0; k < 3; k++) out[k] = Math.max(0, c[ia * 3 + k] * w.x + c[ib * 3 + k] * w.y + c[ic * 3 + k] * w.z);
+    return true;
+  }
+
   private ensureBvh(maxAgeMs: number): void {
     if (!this.bvh) {
       this.bvh = new MeshBVH(this.geometry, { indirect: true });
@@ -425,6 +452,8 @@ export class SculptMesh {
     const surface = new Float32Array(maxV * 2);
     const matIds = new Uint8Array(maxV);
     const parents = new Uint32Array((maxV - V) * 2);
+    const base = new Float32Array(maxV * 3);
+    base.set(this.base);
     positions.set(this.positions);
     colors.set(this.colors);
     surface.set(this.surface);
@@ -443,6 +472,10 @@ export class SculptMesh {
         positions[m * 3] = (p[lo * 3] + p[hi * 3]) / 2;
         positions[m * 3 + 1] = (p[lo * 3 + 1] + p[hi * 3 + 1]) / 2;
         positions[m * 3 + 2] = (p[lo * 3 + 2] + p[hi * 3 + 2]) / 2;
+        const q = this.base;
+        base[m * 3] = (q[lo * 3] + q[hi * 3]) / 2;
+        base[m * 3 + 1] = (q[lo * 3 + 1] + q[hi * 3 + 1]) / 2;
+        base[m * 3 + 2] = (q[lo * 3 + 2] + q[hi * 3 + 2]) / 2;
         const c = this.colors, s = this.surface;
         colors[m * 3] = (c[lo * 3] + c[hi * 3]) / 2;
         colors[m * 3 + 1] = (c[lo * 3 + 1] + c[hi * 3 + 1]) / 2;
@@ -468,6 +501,7 @@ export class SculptMesh {
       surface: surface.slice(0, next * 2),
       matIds: matIds.slice(0, next),
       parents: parents.slice(0, (next - V) * 2),
+      base: base.slice(0, next * 3),
     };
   }
 
@@ -478,6 +512,7 @@ export class SculptMesh {
       colors: this.colors.slice(),
       surface: this.surface.slice(),
       matIds: this.matIds.slice(),
+      base: this.base.slice(),
     };
   }
 

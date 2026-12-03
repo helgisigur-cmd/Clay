@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
+import type { Area } from '../core/area';
 import type { Clay } from '../core/clay';
 import { TOOL_LABELS } from '../core/clay';
 import type { GlbFile } from '../core/exportGlb';
-import { TOOLS, type Tool } from '../core/mesh/brushes';
+import { FINE_TOOLS, SCULPT_TOOLS, type Tool } from '../core/mesh/brushes';
 import { PRESET_LABELS, isHexColor, isPresetName } from '../core/mesh/paint';
 import { DETAILS, type Detail } from '../core/model';
 import { FILE_EXTENSION } from '../core/project';
@@ -12,6 +13,7 @@ import { BUDGET_TRIANGLES, type Budget } from '../core/types';
 import { BONE_TOOL_IDS, DEFAULT_BRUSH, PAINT_TOOL_IDS, Viewport, type BoneToolId, type BrushSettings, type PaintToolId } from '../view/Viewport';
 import { BoneSteps, TemplatePicker } from './BonesPanels';
 import { ClaudePanel, MakeBox, PartsPanel } from './ClaudePanels';
+import { AREA_DEFAULT, CloseUpBar, FINE_TOOL_HINTS, SIMPLE_FINE_TOOLS, fineness } from './CloseUp';
 import { Bridge, type BridgeStatus } from '../core/bridge';
 import { deliverFile, pickTextFile } from './files';
 import { HeightSlider } from './HeightSlider';
@@ -29,6 +31,7 @@ type SaveState = 'saved' | 'saving' | 'failed';
 
 const WORKSPACES = [
   { id: 'sculpt', label: 'Sculpt' },
+  { id: 'closeup', label: 'Close-up' },
   { id: 'paint', label: 'Paint' },
   { id: 'bones', label: 'Bones' },
 ] as const;
@@ -62,7 +65,13 @@ const TOOL_HINTS: Record<Tool, string> = {
   flatten: 'Presses the surface flat',
   pinch: 'Pulls the surface into a sharp edge',
   reset: 'Brushes an area back to how the shape started',
+  crease: FINE_TOOL_HINTS.crease!,
+  ridge: FINE_TOOL_HINTS.ridge!,
+  puff: FINE_TOOL_HINTS.puff!,
+  strands: FINE_TOOL_HINTS.strands!,
 };
+
+const AREA_KEY = 'clay.area';
 
 const BRUSH_KEY = 'clay.brush';
 
@@ -73,12 +82,13 @@ function loadBrush(): BrushSettings {
     const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
     return {
       ...fallback,
-      mode: saved.mode === 'paint' || saved.mode === 'bones' ? saved.mode : 'sculpt',
+      mode: saved.mode === 'paint' || saved.mode === 'bones' || saved.mode === 'closeup' ? saved.mode : 'sculpt',
       boneTool: BONE_TOOL_IDS.includes(saved.boneTool) ? saved.boneTool : fallback.boneTool,
       bone: typeof saved.bone === 'string' ? saved.bone : fallback.bone,
       weightAdd: saved.weightAdd !== false,
       weightStrength: num(saved.weightStrength, fallback.weightStrength),
-      tool: TOOLS.includes(saved.tool) ? saved.tool : fallback.tool,
+      tool: SCULPT_TOOLS.includes(saved.tool) ? saved.tool : fallback.tool,
+      fineTool: FINE_TOOLS.includes(saved.fineTool) ? saved.fineTool : fallback.fineTool,
       paintTool: PAINT_TOOL_IDS.includes(saved.paintTool) ? saved.paintTool : fallback.paintTool,
       paint: isPresetName(saved.paint) || isHexColor(saved.paint) ? saved.paint : fallback.paint,
       paintStrength: num(saved.paintStrength, fallback.paintStrength),
@@ -119,6 +129,42 @@ export function App({ clay }: { clay: Clay }) {
   const [customColor, setCustomColor] = useState(() => (isHexColor(brush.paint) ? brush.paint : '#b5643c'));
   const painting = brush.mode === 'paint';
   const boning = brush.mode === 'bones';
+  const closeup = brush.mode === 'closeup';
+  /** Close-up: the part being worked on (not saved: pick it again next time). */
+  const [focus, setFocusState] = useState<Area | null>(null);
+  const focusRef = useRef<Area | null>(null);
+  const setFocus = (a: Area | null) => {
+    focusRef.current = a;
+    setFocusState(a);
+    if (viewport.current) viewport.current.focus = a;
+  };
+  /** Close-up area size, as a share of the model's biggest side. */
+  const [areaShare, setAreaShareState] = useState(() => {
+    try {
+      const v = Number(localStorage.getItem(AREA_KEY));
+      return v > 0 && v < 1 ? v : AREA_DEFAULT;
+    } catch {
+      return AREA_DEFAULT;
+    }
+  });
+  const areaShareRef = useRef(areaShare);
+  /** A spot area's reach, in metres, for a share of the model's biggest side. */
+  function spotRadius(share: number): number {
+    const box = clay.model.mesh?.bounds();
+    const size = box ? Math.max(box.max.x - box.min.x, box.max.y - box.min.y, box.max.z - box.min.z) : 1;
+    return Math.round(share * size * 10000) / 10000;
+  }
+  const setAreaShare = (share: number) => {
+    areaShareRef.current = share;
+    setAreaShareState(share);
+    try {
+      localStorage.setItem(AREA_KEY, String(share));
+    } catch {
+      /* not remembered */
+    }
+    const f = focusRef.current;
+    if (f && !('region' in f)) setFocus({ ...f, radius: spotRadius(share) });
+  };
   const [bridgeStatus, setBridgeStatus] = useState<BridgeStatus>('off');
   const [bridgeLog, setBridgeLog] = useState<{ text: string; error?: string }[]>([]);
   const bridge = useRef<Bridge | null>(null);
@@ -132,6 +178,7 @@ export function App({ clay }: { clay: Clay }) {
       setBrush((b) => ({
         ...b,
         tool: SIMPLE_TOOLS.includes(b.tool) ? b.tool : 'add',
+        fineTool: SIMPLE_FINE_TOOLS.includes(b.fineTool) ? b.fineTool : 'crease',
         boneTool: SIMPLE_BONE_TOOLS.includes(b.boneTool) ? b.boneTool : 'joints',
       }));
       setPanel((p) => (p === 'script' || p === 'recipe' || p === 'parts' ? null : p));
@@ -169,6 +216,11 @@ export function App({ clay }: { clay: Clay }) {
       showToast(`Picked ${color}${material !== 'clay' ? ` (from ${PRESET_LABELS[material as keyof typeof PRESET_LABELS] ?? material})` : ''}. Brush is ready.`);
     };
     v.onLongPress = (at) => setQuick({ ...at, tools: false });
+    v.onFocusPick = (at) => {
+      const area: Area = { at, radius: spotRadius(areaShareRef.current), symmetry: clay.project.settings.symmetry };
+      setFocus(area);
+      v.lookAtFocus();
+    };
     viewport.current = v;
     setView(v);
     (window as unknown as { clayViewport: Viewport }).clayViewport = v;
@@ -211,6 +263,13 @@ export function App({ clay }: { clay: Clay }) {
       : null;
   }, [naming]);
 
+  // A spot area mirrors with the Mirror setting.
+  const symmetryOn = clay.project.settings.symmetry;
+  useEffect(() => {
+    const f = focusRef.current;
+    if (f && !('region' in f) && f.symmetry !== symmetryOn) setFocus({ ...f, symmetry: symmetryOn });
+  }, [symmetryOn]);
+
   // Remember the brush between visits.
   useEffect(() => {
     try {
@@ -245,7 +304,9 @@ export function App({ clay }: { clay: Clay }) {
         void save();
       }
     };
-    const off = clay.onChange(() => {
+    const off = clay.onChange((reason) => {
+      const last = clay.project.steps[clay.project.steps.length - 1];
+      if (reason === 'open' || (reason === 'step' && last?.cmd === 'new') || !clay.model.mesh) setFocus(null);
       setVersion((v) => v + 1);
       setSaveState('saving');
       clearTimeout(timer);
@@ -269,13 +330,15 @@ export function App({ clay }: { clay: Clay }) {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault();
         act(() => clay.run(e.shiftKey ? 'redo' : 'undo'));
-      } else if (!e.ctrlKey && !e.metaKey && /^[1-7]$/.test(e.key)) {
+      } else if (!e.ctrlKey && !e.metaKey && /^[1-9]$/.test(e.key)) {
         const n = Number(e.key) - 1;
         setBrush((b) => (b.mode === 'paint'
           ? (n < PAINT_TOOL_IDS.length ? { ...b, paintTool: PAINT_TOOL_IDS[n] } : b)
           : b.mode === 'bones'
             ? (n < BONE_TOOL_IDS.length ? { ...b, boneTool: BONE_TOOL_IDS[n] } : b)
-            : (n < sculptTools.length ? { ...b, tool: sculptTools[n] } : b)));
+            : b.mode === 'closeup'
+              ? (n < fineTools.length ? { ...b, fineTool: fineTools[n] } : b)
+              : (n < sculptTools.length ? { ...b, tool: sculptTools[n] } : b)));
       } else if (e.key === '[' || e.key === ']') {
         setBrush((b) => ({ ...b, sizePx: Math.min(160, Math.max(8, b.sizePx + (e.key === ']' ? 6 : -6))) }));
       }
@@ -314,6 +377,28 @@ export function App({ clay }: { clay: Clay }) {
   const project = clay.project;
   const model = clay.model;
   const lowTriangles = model.triangles / 4 ** DETAILS.indexOf(model.detail);
+
+  // Close-up: how fine the clay is in the area (worked out again after each change).
+  const areaCache = useRef<{ key: string; edge: number; radius: number } | null>(null);
+  let fine: { text: string; coarse: boolean } | null = null;
+  if (closeup && focus && model.mesh) {
+    const key = `${project.steps.length}|${clay.canRedo}|${model.triangles}|${JSON.stringify(focus)}`;
+    if (areaCache.current?.key !== key) {
+      try {
+        const info = clay.areaInfo(focus);
+        const b = info.box;
+        const radius = 'region' in focus ? Math.max(b.max.x - b.min.x, b.max.y - b.min.y, b.max.z - b.min.z) / 2 : focus.radius;
+        areaCache.current = { key, edge: info.edge, radius };
+      } catch {
+        areaCache.current = null;
+      }
+    }
+    if (areaCache.current) fine = fineness(areaCache.current.edge, areaCache.current.radius);
+  }
+  const moreDetail = () => act(() => {
+    const r = clay.run('detail.local', { area: focusRef.current }) as { added: number };
+    showToast(`More detail here: ${r.added.toLocaleString('en')} triangles added. Small tools now have more clay to work with.`);
+  });
   const detailAllowed = (d: Detail) => lowTriangles * 4 ** DETAILS.indexOf(d) <= clay.maxTriangles;
 
   const rename = () => {
@@ -370,9 +455,11 @@ export function App({ clay }: { clay: Clay }) {
     if (panel === 'recipe' && !isPresetName(paint)) setPanel(null);
   };
   const paintName = isPresetName(brush.paint) ? PRESET_LABELS[brush.paint].toLowerCase() : brush.paint;
-  const sculptTools = advanced ? TOOLS : SIMPLE_TOOLS;
+  const sculptTools = advanced ? SCULPT_TOOLS : SIMPLE_TOOLS;
+  const fineTools = advanced ? FINE_TOOLS : SIMPLE_FINE_TOOLS;
   const boneTools = advanced ? BONE_TOOL_IDS : SIMPLE_BONE_TOOLS;
-  const currentTool = painting ? PAINT_TOOL_LABELS[brush.paintTool] : boning ? BONE_TOOL_LABELS[brush.boneTool] : TOOL_LABELS[brush.tool];
+  const currentTool = painting ? PAINT_TOOL_LABELS[brush.paintTool] : boning ? BONE_TOOL_LABELS[brush.boneTool]
+    : TOOL_LABELS[closeup ? brush.fineTool : brush.tool];
   const pickWorkspace = (id: BrushSettings['mode']) => {
     setBrush((b) => ({ ...b, mode: id }));
     if (id !== 'paint' && (panel === 'wear' || panel === 'recipe' || panel === 'parts')) setPanel(null);
@@ -417,7 +504,21 @@ export function App({ clay }: { clay: Clay }) {
           <span>{BONE_TOOL_LABELS[t]}</span>
         </button>
       ))}
-      {!painting && !boning && sculptTools.map((t, i) => (
+      {closeup && fineTools.map((t, i) => (
+        <button
+          key={t}
+          data-guide={`fine-${t}`}
+          class={`tool ${brush.fineTool === t ? 'active' : ''}`}
+          aria-pressed={brush.fineTool === t}
+          onClick={() => { setBrush((b) => ({ ...b, fineTool: t })); after?.(); }}
+          title={`${TOOL_LABELS[t]}: ${TOOL_HINTS[t]} (${i + 1}). Hold to see it.`}
+          {...holdProps(() => setCard({ kind: 'sculpt', tool: t }))}
+        >
+          <ToolIcon tool={t} />
+          <span>{TOOL_LABELS[t]}</span>
+        </button>
+      ))}
+      {!painting && !boning && !closeup && sculptTools.map((t, i) => (
         <button
           key={t}
           data-guide={`tool-${t}`}
@@ -580,6 +681,24 @@ export function App({ clay }: { clay: Clay }) {
           </section>
         )}
         <ReadyMeter clay={clay} act={act} open={meterOpen} onOpen={setMeterOpen} />
+        {closeup && model.mesh && !shapesOpen && (
+          <CloseUpBar
+            clay={clay}
+            focus={focus}
+            share={areaShare}
+            symmetry={project.settings.symmetry}
+            onShare={setAreaShare}
+            onPart={(region) => {
+              setFocus({ region });
+              viewport.current?.lookAtFocus();
+            }}
+            onRepick={() => setFocus(null)}
+            onWhole={() => {
+              setFocus(null);
+              viewport.current?.frameModel();
+            }}
+          />
+        )}
         {view && model.mesh && <HeightSlider viewport={view} />}
         <HistoryBar clay={clay} viewport={view} onError={(m) => showToast(m, true)} />
         {boning && model.mesh && (!model.rig || panel === 'template') && !shapesOpen && (
@@ -649,7 +768,7 @@ export function App({ clay }: { clay: Clay }) {
             onClose={() => setQuick(null)}
           />
         )}
-        <Tips ctx={{ mode: brush.mode, hasModel: !!model.mesh, portraitPhone, steps: project.steps.length }} paused={!!guide || !!panel || shapesOpen || !!card || !!quick} />
+        <Tips ctx={{ mode: brush.mode, hasModel: !!model.mesh, portraitPhone, steps: project.steps.length }} paused={!!guide || !!panel || shapesOpen || !!card || !!quick || closeup} />
         {panel === 'parts' && model.mesh && (
           <PartsPanel clay={clay} act={act} paint={brush.paint} naming={naming} onNamePart={setNaming} onClose={() => { setNaming(null); setPanel(null); }} />
         )}
@@ -658,6 +777,68 @@ export function App({ clay }: { clay: Clay }) {
       <aside class="sidebar" aria-label="Brush">
         {boning ? (
           <BonesSidebar clay={clay} brush={brush} setBrush={setBrush} act={act} panel={panel} togglePanel={togglePanel} onCentre={() => viewport.current?.frameModel()} />
+        ) : closeup ? (
+          <>
+            <div class="sliders">
+              <VSlider label="Size" value={brush.sizePx} min={8} max={160} step={1} format={(v) => `${Math.round(v)}`} onChange={(v) => setBrush((b) => ({ ...b, sizePx: v }))} />
+              <VSlider
+                label="Strength"
+                value={brush.strength}
+                min={0.05}
+                max={1}
+                step={0.01}
+                format={(v) => `${Math.round(v * 100)}%`}
+                onChange={(v) => setBrush((b) => ({ ...b, strength: v }))}
+              />
+            </div>
+            {(brush.fineTool === 'add' || brush.fineTool === 'carve') && (
+              <button
+                class={`side invert ${brush.invert ? 'on' : ''}`}
+                title="Hold with your thumb while stroking: Add carves, Carve adds"
+                onPointerDown={(e) => {
+                  (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+                  invert(true);
+                }}
+                onPointerUp={() => invert(false)}
+                onPointerCancel={() => invert(false)}
+                onContextMenu={(e) => e.preventDefault()}
+              >
+                Hold to {brush.fineTool === 'carve' ? 'add' : 'carve'}
+              </button>
+            )}
+            <button
+              class={`side ${fine?.coarse ? 'primary-side' : ''}`}
+              data-guide="more-detail"
+              disabled={!focus}
+              onClick={moreDetail}
+              title="Split the triangles in this area only, so small tools have clay to work with"
+            >
+              More detail here
+            </button>
+            {fine && <p class={`side-note ${fine.coarse ? 'warn' : ''}`}>{fine.text}{fine.coarse ? ': add detail for small work' : ''}</p>}
+            <button
+              class={`side toggle ${project.settings.symmetry ? 'on' : ''}`}
+              data-guide="mirror"
+              aria-pressed={project.settings.symmetry}
+              onClick={() => act(() => clay.run('symmetry', { on: !project.settings.symmetry }))}
+              title="Mirror strokes (and the area) across the middle"
+            >
+              Mirror {project.settings.symmetry ? 'on' : 'off'}
+            </button>
+            {(penSeen || brush.stylusOnly) && (
+              <button
+                class={`side toggle ${brush.stylusOnly ? 'on' : ''}`}
+                aria-pressed={brush.stylusOnly}
+                onClick={() => setBrush((b) => ({ ...b, stylusOnly: !b.stylusOnly }))}
+                title="Fingers only move the camera; the pen sculpts. Stops palm smudges."
+              >
+                Pen only
+              </button>
+            )}
+            <button class="side" disabled={!focus} onClick={() => viewport.current?.lookAtFocus()} title="Close in on the area again">
+              Look at it
+            </button>
+          </>
         ) : painting ? (
           <>
             <div class="sliders">

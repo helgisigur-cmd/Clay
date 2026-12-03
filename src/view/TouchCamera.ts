@@ -76,6 +76,16 @@ export class TouchCamera {
     this.apply();
   }
 
+  /** Close in on a small box (a face, a hand), keeping the angle the camera looks from. */
+  focus(box: THREE.Box3): void {
+    const size = box.getSize(new THREE.Vector3());
+    box.getCenter(this.target);
+    const fov = THREE.MathUtils.degToRad(this.camera.fov);
+    const fit = Math.max(size.y, size.x / this.camera.aspect, size.z) * 0.5;
+    this.radius = THREE.MathUtils.clamp((fit / Math.tan(fov / 2)) * 2.6 + size.length() * 0.4, 0.05, 200);
+    this.apply();
+  }
+
   /** How far the camera has gone round the model, in radians (0 = looking at the front), -π..π. */
   get turn(): number {
     return Math.atan2(Math.sin(this.theta), Math.cos(this.theta));

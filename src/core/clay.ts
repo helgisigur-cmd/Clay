@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { areaBox, areaEdgeLength, areaTriangles, type Area } from './area';
 import { exportGlb } from './exportGlb';
 import { gameReady, groundOffset, type ReadyIssue, type ReadyLevel, type ReadyReport } from './gameReady';
 import { TOOLS, isTool, quantize, type PathPoint, type Stroke, type Tool } from './mesh/brushes';
@@ -66,7 +67,7 @@ export class Clay {
   private redoStack: Step[] = [];
   private listeners = new Set<Listener>();
   private live:
-    | { kind: 'sculpt'; stroke: Stroke }
+    | { kind: 'sculpt'; stroke: Stroke; area: Area | null }
     | { kind: 'paint'; stroke: PaintStroke }
     | { kind: 'weights'; stroke: WeightStroke }
     | null = null;
@@ -130,10 +131,32 @@ export class Clay {
    * moves under the finger. `endStroke` records it as a `sculpt` step, exactly
    * as if a script had called sculpt() with the same path.
    */
-  beginStroke(tool: Tool, radius: number, strength: number): void {
+  beginStroke(tool: Tool, radius: number, strength: number, area: Area | null = null): void {
     if (this.live) this.cancelStroke();
-    const stroke = this.engine.beginStroke({ tool, radius, strength, symmetry: this._project.settings.symmetry, snap: false });
-    this.live = { kind: 'sculpt', stroke };
+    const weights = area ? this.areaWeights(area) : null;
+    const stroke = this.engine.beginStroke({ tool, radius, strength, symmetry: this._project.settings.symmetry, snap: false, area: weights });
+    this.live = { kind: 'sculpt', stroke, area };
+  }
+
+  /** How much each point may move in a close-up area (0..1 per point). */
+  areaWeights(area: Area): Float32Array {
+    try {
+      return this.engine.areaWeights(area)!;
+    } catch (err) {
+      throw new CommandError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  /** Where a close-up area is, and how fine the clay is there. */
+  areaInfo(area: Area): { box: THREE.Box3; edge: number; points: number; triangles: number } {
+    const mesh = this.engine.mesh;
+    if (!mesh) throw new CommandError('There is no model yet.');
+    const weights = this.areaWeights(area);
+    let points = 0;
+    for (let v = 0; v < weights.length; v++) if (weights[v] > 0) points++;
+    let triangles = 0;
+    for (const m of areaTriangles(mesh, weights)) triangles += m;
+    return { box: areaBox(mesh, weights), edge: areaEdgeLength(mesh, weights), points, triangles };
   }
 
   /**
@@ -220,7 +243,10 @@ export class Clay {
     const o = live.stroke.options;
     const step: Step = {
       cmd: 'sculpt',
-      args: { tool: o.tool, path: live.stroke.path, radius: o.radius, strength: o.strength, symmetry: o.symmetry, snap: false },
+      args: {
+        tool: o.tool, path: live.stroke.path, radius: o.radius, strength: o.strength, symmetry: o.symmetry, snap: false,
+        ...(live.area ? { area: live.area } : {}),
+      },
     };
     this.record(step, { kind: 'delta', delta, bytes: delta.indices.byteLength + delta.old.byteLength });
   }
@@ -386,6 +412,28 @@ function optionalBoolean(cmd: string, args: Args, key: string, fallback: boolean
   return v;
 }
 
+/** Below this spacing (metres) Clay stops adding detail: finer than any game would show. */
+const MIN_EDGE = 0.0004;
+
+/** A close-up area argument, rounded so it replays exactly. Spots mirror when symmetry is on. */
+function optionalArea(cmd: string, args: Args, symmetry: boolean): Area | null {
+  const v = args.area;
+  if (v === undefined || v === null) return null;
+  if (typeof v === 'string') {
+    if (!isRegionName(v)) throw new CommandError(`${cmd}: "area" must be {at: [x, y, z], radius} or a region name.`);
+    return { region: v };
+  }
+  if (!isRecord(v)) throw new CommandError(`${cmd}: "area" must be {at: [x, y, z], radius} or {region: "head"}.`);
+  if ('region' in v) {
+    if (!isRegionName(v.region)) throw new CommandError(`${cmd}: area "region" must be a region name like "head".`);
+    return { region: String(v.region) };
+  }
+  if (!isPoint(v.at)) throw new CommandError(`${cmd}: area "at" must be a point [x, y, z] in metres.`);
+  if (typeof v.radius !== 'number' || !(v.radius > 0) || v.radius > 100) throw new CommandError(`${cmd}: area "radius" must be a positive number of metres.`);
+  const mirror = typeof v.symmetry === 'boolean' ? v.symmetry : symmetry;
+  return { at: roundVec(v.at).map((n) => quantize(n)) as Vec3, radius: quantize(v.radius), symmetry: mirror };
+}
+
 function isPoint(v: unknown): v is number[] {
   return Array.isArray(v) && v.length === 3 && v.every((n) => typeof n === 'number' && Number.isFinite(n));
 }
@@ -515,12 +563,15 @@ const list: CommandDef[] = [
     name: 'sculpt',
     summary:
       'Brush along a path of [x, y, z] points (metres). Points are snapped onto the surface. ' +
-      'Tools: add, carve, smooth, grab (path = [from, to]), flatten, pinch, reset (back towards the starting shape). strength 0..1. ' +
-      'symmetry mirrors across x = 0 (default: the project setting).',
-    usage: 'sculpt("carve", path=[[0.1, 0.3, 0.2], [0.12, 0.25, 0.22]], radius=0.01, strength=0.6)',
-    params: ['tool', 'path', 'radius', 'strength', 'symmetry'],
+      'Tools: add, carve, smooth, grab (path = [from, to]), flatten, pinch, reset (back towards the starting shape); ' +
+      'for small detail: crease (a sharp groove: eyelids, lips, finger joints), ridge (a sharp raised line: brows, wrinkles), ' +
+      'puff (swell gently: lips, cheeks, fingertips), strands (three fine grooves along the path, like combed hair). strength 0..1. ' +
+      'symmetry mirrors across x = 0 (default: the project setting). ' +
+      'area keeps the stroke inside one part: {at: [x, y, z], radius} (measured along the surface) or {region: "head"}.',
+    usage: 'sculpt("crease", path=[[0.03, 1.62, 0.12], [0.06, 1.62, 0.115]], radius=0.006, strength=0.6, area={"at": [0.04, 1.62, 0.12], "radius": 0.06})',
+    params: ['tool', 'path', 'radius', 'strength', 'symmetry', 'area'],
     run(clay, args) {
-      unknownKeys('sculpt', args, ['tool', 'path', 'radius', 'strength', 'symmetry']);
+      unknownKeys('sculpt', args, ['tool', 'path', 'radius', 'strength', 'symmetry', 'area']);
       if (!isTool(args.tool)) throw new CommandError(`sculpt: "tool" must be one of ${TOOLS.join(', ')}.`);
       const path = args.path;
       if (!Array.isArray(path) || path.length === 0 || !path.every(isPoint)) {
@@ -535,9 +586,13 @@ const list: CommandDef[] = [
       const radius = optionalNumber('sculpt', args, 'radius', fallbackRadius, 0.001, 10);
       const strength = optionalNumber('sculpt', args, 'strength', 0.5, 0, 1);
       const symmetry = optionalBoolean('sculpt', args, 'symmetry', clay.project.settings.symmetry);
+      const area = optionalArea('sculpt', args, symmetry);
       clay.pushStep({
         cmd: 'sculpt',
-        args: { tool: args.tool, path: path.map((p) => roundVec(p as number[]).map((v) => quantize(v))), radius, strength, symmetry, snap: true },
+        args: {
+          tool: args.tool, path: path.map((p) => roundVec(p as number[]).map((v) => quantize(v))), radius, strength, symmetry, snap: true,
+          ...(area ? { area } : {}),
+        },
       });
       return { ok: true, triangles: clay.model.triangles };
     },
@@ -561,6 +616,34 @@ const list: CommandDef[] = [
       }
       clay.pushStep({ cmd: 'detail', args: { level } });
       return { detail: level, triangles: clay.model.triangles };
+    },
+  },
+  {
+    name: 'detail.local',
+    summary:
+      'More detail in one area only (a face, the hands, a lock of hair): its triangles split into four, the rest stays as it is. ' +
+      'area is {at: [x, y, z], radius} (measured along the surface) or {region: "head"}. Do it before fine work there; undo takes it back.',
+    usage: 'detail.local(area={"at": [0, 1.62, 0.1], "radius": 0.12})',
+    params: ['area'],
+    run(clay, args) {
+      const cmd = 'detail.local';
+      unknownKeys(cmd, args, ['area']);
+      requireModel(clay, cmd);
+      const area = optionalArea(cmd, args, clay.project.settings.symmetry);
+      if (!area) throw new CommandError(`${cmd}: needs an area, like {"at": [0, 1.6, 0.1], "radius": 0.1} or {"region": "head"}.`);
+      const info = clay.areaInfo(area);
+      if (!info.triangles) throw new CommandError(`${cmd}: the area has no part of the model in it.`);
+      if (info.edge < MIN_EDGE) throw new CommandError(`${cmd}: the clay here is already as fine as Clay goes (${(info.edge * 1000).toFixed(2)} mm between points).`);
+      const estimate = clay.model.triangles + info.triangles * 3 + Math.ceil(info.triangles * 0.2);
+      if (estimate > clay.maxTriangles) {
+        throw new CommandError(
+          `${cmd}: that would be about ${estimate.toLocaleString('en')} triangles; this device sculpts smoothly up to ` +
+          `${clay.maxTriangles.toLocaleString('en')}. Pick a smaller area.`,
+        );
+      }
+      const before = clay.model.triangles;
+      clay.pushStep({ cmd, args: { area } });
+      return { triangles: clay.model.triangles, added: clay.model.triangles - before, spacing_mm: round(info.edge * 500) };
     },
   },
   {
@@ -1454,6 +1537,8 @@ export function stepLabel(step: Step): string {
     }
     case 'detail':
       return `Detail: ${String(step.args.level)}`;
+    case 'detail.local':
+      return 'More detail here';
     case 'move':
       return (step.args.by as number[])[0] === 0 && (step.args.by as number[])[2] === 0 ? 'Stand on ground' : 'Move model';
     case 'paint.brush':
@@ -1502,6 +1587,10 @@ export const TOOL_LABELS: Record<Tool, string> = {
   flatten: 'Flatten',
   pinch: 'Pinch',
   reset: 'Reset area',
+  crease: 'Crease',
+  ridge: 'Ridge',
+  puff: 'Puff',
+  strands: 'Strands',
 };
 
 function paintLabel(args: Args): string {

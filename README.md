@@ -69,6 +69,22 @@ Hold **Hold to carve** with your thumb to turn Add into Carve while stroking.
 splits every triangle into four, keeping the sculpt; the top level is limited
 on phones. **Pen only** (shown once a stylus is used) stops palm smudges.
 
+**Close-up** (the Close-up tab) is for small detail: a face, fingers, hair.
+Tap the part you want to work on (the **Area size** slider sets how far round
+it reaches), or, once the model has bones and skin, pick **Head**, **Hands**,
+**Feet** or a named part. The view closes in on it, the rest of the model is
+shaded, and every tool only reaches inside it, so a stroke on a lip cannot
+touch the nose and the next finger along stays out (the area is measured along
+the surface, not through the air). **More detail here** splits the triangles
+in that area only (the note under it says how far apart the points are, and
+lights up when small tools need more clay). Tools: **Crease** (a sharp groove:
+eyelids, lips, between fingers), **Ridge** (a sharp raised line: brows, veins),
+**Puff** (swells gently: lips, cheeks, fingertips), **Strands** (three fine
+grooves along the stroke, like combed hair), plus Pinch, Smooth, Add clay,
+Carve and, in Advanced, Grab. **Pick another** chooses a new part; **Whole
+model** steps back. The starting Figure has mitten hands: cut the fingers in
+with Crease after adding detail to the hand.
+
 **Paint** (the Paint tab) stores colour on the mesh's points (vertex colour),
 so there is no UV unwrapping. **Brush** paints where you stroke (Opacity
 slider, Soft/Hard edge), **Fill** colours a whole part with one tap (a part
@@ -113,9 +129,15 @@ roughness and metalness (`earth_crate_wet_wood`, …). **File → Godot tips**
 has a short import checklist; if a model ever shows up white in Godot, turn on
 the material's *Vertex Color → Use as Albedo*.
 
-In Advanced, **Paint: baked into a texture** (512–2048) puts the paint into a
-PNG inside the .glb instead of on the corners, so painted detail the lighter
-game mesh would lose survives. The layout is simple (each triangle gets its
+Fine detail from Close-up is smaller than the game's triangles, so Send to game
+offers **Keep the fine detail from Close-up** (on by default once Close-up was
+used): the file then carries the paint as a texture and the sculpted detail as a
+**normal map** (with tangents), so creases, wrinkles and strands still catch
+the light on the lighter game model.
+
+In Advanced, **Paint: baked into textures** (512–2048) puts the paint into a
+PNG inside the .glb instead of on the corners, plus the normal map, so detail
+the lighter game mesh would lose survives. The layout is simple (each triangle gets its
 own small patch, not an xatlas unwrap), so close up you may see faint seams.
 **Two lighter versions** also writes `_lod1` and `_lod2` files at a half and a
 quarter of the triangles (Godot also makes its own LODs on import).
@@ -213,7 +235,10 @@ await clay.run('export')                                // { fileName, data, tri
 ```
 
 Shapes: `crate`, `cube`, `sphere`, `cylinder`, `plank`, `figure`, `animal`. Tools: `add`, `carve`,
-`smooth`, `grab`, `flatten`, `pinch`. Paint commands: `paint.brush`,
+`smooth`, `grab`, `flatten`, `pinch`, `reset`, and for small detail `crease`, `ridge`,
+`puff`, `strands`. Close-up: `sculpt(..., area={"at": [x, y, z], "radius": 0.06})`
+or `area="head"` keeps a stroke inside one part; `detail.local(area=...)` adds
+detail there only. Paint commands: `paint.brush`,
 `paint.soften`, `paint.fill`, `paint.all`, `paint.preset`, `paint.wear`,
 `paint.pick`, `paint.recipe`, `paint.materials`. Bones commands: `bones.template`,
 `bones.list`, `bones.move`, `bones.fit`, `bones.autoskin`, `bones.paint`,

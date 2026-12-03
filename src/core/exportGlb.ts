@@ -56,6 +56,7 @@ export async function exportGlb(model: Model, projectName: string, budgetTriangl
   let geometry = simple.geometry;
   const triangles = geometry.index!.count / 3;
   let png: Uint8Array | null = null;
+  let normalPng: Uint8Array | null = null;
   if (options.bake) {
     const baked = bakePaint(geometry, mesh, options.bake);
     geometry.dispose();
@@ -64,6 +65,7 @@ export async function exportGlb(model: Model, projectName: string, budgetTriangl
     geometry.clearGroups();
     for (const g of simple.geometry.groups) geometry.addGroup(g.start, g.count, g.materialIndex);
     png = await encodePng(baked.pixels, baked.size, baked.size);
+    normalPng = await encodePng(baked.normals, baked.size, baked.size);
   }
 
   const materials = groups.map((g) => new THREE.MeshStandardMaterial({
@@ -116,8 +118,13 @@ export async function exportGlb(model: Model, projectName: string, budgetTriangl
   geometry.dispose();
   for (const m of materials) m.dispose();
   if (!(result instanceof ArrayBuffer)) throw new Error('The exporter did not produce a .glb file.');
-  const data = png ? addTexture(result, png) : result;
-  if (png) notes.push(`The paint is baked into a ${options.bake}×${options.bake} texture inside the file.`);
+  const data = png && normalPng ? addTextures(result, png, normalPng) : result;
+  if (png) {
+    notes.push(
+      `The paint is baked into a ${options.bake}×${options.bake} texture inside the file, ` +
+      'with a normal map that keeps the sculpt\'s fine detail (creases, wrinkles, strands).',
+    );
+  }
   const file: GlbFile = { fileName: `${name}${options.suffix ?? ''}.glb`, data, triangles, sculptTriangles: mesh.triangleCount, bones, notes };
   if (options.lods) {
     file.lods = [];
@@ -133,10 +140,11 @@ export async function exportGlb(model: Model, projectName: string, budgetTriangl
 }
 
 /**
- * Put a PNG into a .glb as every material's base colour texture. (three's
- * exporter needs a canvas for that, which is not there in tests or workers.)
+ * Put the baked PNGs into a .glb: the colour as every material's base colour
+ * texture and the normal map as its normal texture. (three's exporter needs
+ * a canvas for that, which is not there in tests or workers.)
  */
-function addTexture(glb: ArrayBuffer, png: Uint8Array): ArrayBuffer {
+function addTextures(glb: ArrayBuffer, png: Uint8Array, normalPng: Uint8Array): ArrayBuffer {
   const view = new DataView(glb);
   const jsonLength = view.getUint32(12, true);
   const json = JSON.parse(new TextDecoder().decode(new Uint8Array(glb, 20, jsonLength)));
@@ -144,15 +152,19 @@ function addTexture(glb: ArrayBuffer, png: Uint8Array): ArrayBuffer {
   const binLength = binStart < glb.byteLength ? view.getUint32(binStart, true) : 0;
   const bin = new Uint8Array(glb, binStart + 8, binLength);
   const pad4 = (n: number) => (n + 3) & ~3;
-  const newBinLength = pad4(binLength + png.length);
+  const normalAt = pad4(binLength + png.length);
+  const newBinLength = pad4(normalAt + normalPng.length);
   json.bufferViews = json.bufferViews ?? [];
   json.bufferViews.push({ buffer: 0, byteOffset: binLength, byteLength: png.length });
-  json.images = [{ bufferView: json.bufferViews.length - 1, mimeType: 'image/png' }];
+  json.bufferViews.push({ buffer: 0, byteOffset: normalAt, byteLength: normalPng.length });
+  const views = json.bufferViews.length;
+  json.images = [{ bufferView: views - 2, mimeType: 'image/png' }, { bufferView: views - 1, mimeType: 'image/png' }];
   // Linear filtering with mipmaps; clamp so patches at the image edge do not wrap around.
   json.samplers = [{ magFilter: 9729, minFilter: 9987, wrapS: 33071, wrapT: 33071 }];
-  json.textures = [{ sampler: 0, source: 0 }];
+  json.textures = [{ sampler: 0, source: 0 }, { sampler: 0, source: 1 }];
   for (const m of json.materials ?? []) {
     m.pbrMetallicRoughness = { ...(m.pbrMetallicRoughness ?? {}), baseColorTexture: { index: 0, texCoord: 0 } };
+    m.normalTexture = { index: 1, texCoord: 0 };
   }
   json.buffers = [{ byteLength: newBinLength }];
   const jsonBytes = new TextEncoder().encode(JSON.stringify(json));
@@ -172,6 +184,7 @@ function addTexture(glb: ArrayBuffer, png: Uint8Array): ArrayBuffer {
   ov.setUint32(b + 4, 0x004e4942, true);
   out.set(bin, b + 8);
   out.set(png, b + 8 + binLength);
+  out.set(normalPng, b + 8 + normalAt);
   return out.buffer;
 }
 

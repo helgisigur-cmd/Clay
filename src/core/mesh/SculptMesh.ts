@@ -361,7 +361,7 @@ export class SculptMesh {
    * The paint (linear colour) of the surface nearest `point`, blended across
    * the triangle there. Used to bake the paint into a texture.
    */
-  sampleColor(point: THREE.Vector3, out: number[]): boolean {
+  sampleColor(point: THREE.Vector3, out: number[], normalOut?: number[]): boolean {
     this.ensureBvh(0);
     const hit = this.bvh!.closestPointToPoint(point, this.sampleHit as never);
     if (!hit) return false;
@@ -374,6 +374,13 @@ export class SculptMesh {
     const w = t.getBarycoord(hit.point, this.sampleBary) ?? this.sampleBary.set(1 / 3, 1 / 3, 1 / 3);
     const c = this.colors;
     for (let k = 0; k < 3; k++) out[k] = Math.max(0, c[ia * 3 + k] * w.x + c[ib * 3 + k] * w.y + c[ic * 3 + k] * w.z);
+    if (normalOut) {
+      // The smooth surface direction there (for baking a normal map).
+      const n = this.normals;
+      for (let k = 0; k < 3; k++) normalOut[k] = n[ia * 3 + k] * w.x + n[ib * 3 + k] * w.y + n[ic * 3 + k] * w.z;
+      const len = Math.hypot(normalOut[0], normalOut[1], normalOut[2]) || 1;
+      for (let k = 0; k < 3; k++) normalOut[k] /= len;
+    }
     return true;
   }
 
@@ -497,6 +504,96 @@ export class SculptMesh {
     return {
       positions: positions.slice(0, next * 3),
       index,
+      colors: colors.slice(0, next * 3),
+      surface: surface.slice(0, next * 2),
+      matIds: matIds.slice(0, next),
+      parents: parents.slice(0, (next - V) * 2),
+      base: base.slice(0, next * 3),
+    };
+  }
+
+  /**
+   * More detail in one area only: split the marked triangles into four.
+   * A neighbour that would end up with two split sides is split into four
+   * too, and one with a single split side is cut in two, so the surface has
+   * no cracks. The shape and the paint stay exactly as they are.
+   */
+  refine(marked: Uint8Array): RawMesh {
+    const V = this.vertexCount, T = this.triangleCount, idx = this.index;
+    const key = (a: number, b: number) => (a < b ? a * V + b : b * V + a);
+    const split = new Set<number>();
+    for (let t = 0; t < T; t++) {
+      if (!marked[t]) continue;
+      const a = idx[t * 3], b = idx[t * 3 + 1], c = idx[t * 3 + 2];
+      split.add(key(a, b)).add(key(b, c)).add(key(c, a));
+    }
+    for (let changed = true; changed;) {
+      changed = false;
+      for (let t = 0; t < T; t++) {
+        const a = idx[t * 3], b = idx[t * 3 + 1], c = idx[t * 3 + 2];
+        const ab = split.has(key(a, b)), bc = split.has(key(b, c)), ca = split.has(key(c, a));
+        if (+ab + +bc + +ca === 2) {
+          split.add(key(a, b)).add(key(b, c)).add(key(c, a));
+          changed = true;
+        }
+      }
+    }
+    const maxV = V + split.size;
+    const positions = new Float32Array(maxV * 3);
+    const base = new Float32Array(maxV * 3);
+    const colors = new Float32Array(maxV * 3);
+    const surface = new Float32Array(maxV * 2);
+    const matIds = new Uint8Array(maxV);
+    const parents = new Uint32Array(split.size * 2);
+    positions.set(this.positions);
+    base.set(this.base);
+    colors.set(this.colors);
+    surface.set(this.surface);
+    matIds.set(this.matIds);
+    const midOf = new Map<number, number>();
+    let next = V;
+    const mid = (a: number, b: number): number => {
+      const k = key(a, b);
+      let m = midOf.get(k);
+      if (m !== undefined) return m;
+      m = next++;
+      midOf.set(k, m);
+      const lo = a < b ? a : b, hi = a < b ? b : a;
+      parents[(m - V) * 2] = lo;
+      parents[(m - V) * 2 + 1] = hi;
+      for (let i = 0; i < 3; i++) {
+        positions[m * 3 + i] = (this.positions[lo * 3 + i] + this.positions[hi * 3 + i]) / 2;
+        base[m * 3 + i] = (this.base[lo * 3 + i] + this.base[hi * 3 + i]) / 2;
+        colors[m * 3 + i] = (this.colors[lo * 3 + i] + this.colors[hi * 3 + i]) / 2;
+      }
+      surface[m * 2] = (this.surface[lo * 2] + this.surface[hi * 2]) / 2;
+      surface[m * 2 + 1] = (this.surface[lo * 2 + 1] + this.surface[hi * 2 + 1]) / 2;
+      matIds[m] = this.matIds[lo];
+      return m;
+    };
+    const out: number[] = [];
+    for (let t = 0; t < T; t++) {
+      const a = idx[t * 3], b = idx[t * 3 + 1], c = idx[t * 3 + 2];
+      const sab = split.has(key(a, b)), sbc = split.has(key(b, c)), sca = split.has(key(c, a));
+      if (sab && sbc && sca) {
+        const ab = mid(a, b), bc = mid(b, c), ca = mid(c, a);
+        out.push(a, ab, ca, ab, b, bc, ca, bc, c, ab, bc, ca);
+      } else if (sab) {
+        const m = mid(a, b);
+        out.push(a, m, c, m, b, c);
+      } else if (sbc) {
+        const m = mid(b, c);
+        out.push(a, b, m, a, m, c);
+      } else if (sca) {
+        const m = mid(c, a);
+        out.push(a, b, m, m, b, c);
+      } else {
+        out.push(a, b, c);
+      }
+    }
+    return {
+      positions: positions.slice(0, next * 3),
+      index: Uint32Array.from(out),
       colors: colors.slice(0, next * 3),
       surface: surface.slice(0, next * 2),
       matIds: matIds.slice(0, next),

@@ -102,6 +102,31 @@ export function ToolIcon({ tool }: { tool: Tool }) {
             <path d="M9 14c1-1.5 2-2 3-2s2 .5 3 2" />
           </>
         )}
+        {tool === 'crease' && (
+          <>
+            <path d="M3 10h7l2 7 2-7h7" />
+            <path d="M8 5l4 3 4-3" />
+          </>
+        )}
+        {tool === 'ridge' && (
+          <>
+            <path d="M3 17h7l2-8 2 8h7" />
+            <path d="M8 6l4-3 4 3" />
+          </>
+        )}
+        {tool === 'puff' && (
+          <>
+            <path d="M3 17h3c0-6 3-9 6-9s6 3 6 9h3" />
+            <path d="M12 3v2M7 5l1 1.5M17 5l-1 1.5" />
+          </>
+        )}
+        {tool === 'strands' && (
+          <>
+            <path d="M4 5c3 4 3 10 0 15" />
+            <path d="M10 4c3 5 3 11 0 16" />
+            <path d="M16 4c3 5 3 11 0 16" />
+          </>
+        )}
       </g>
     </svg>
   );

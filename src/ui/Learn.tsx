@@ -79,6 +79,10 @@ const CARD_TEXT: Record<string, { title: string; text: string }> = {
   'sculpt:flatten': { title: 'Flatten', text: 'Stroke to press the surface flat: cut faces on a rock, the top of a heap.' },
   'sculpt:pinch': { title: 'Pinch', text: 'Stroke along a ridge to pull it into a sharp edge.' },
   'sculpt:reset': { title: 'Reset area', text: 'Stroke over a part you spoiled to bring it back to the starting shape.' },
+  'sculpt:crease': { title: 'Crease', text: 'Stroke to cut a sharp groove: an eyelid, the line between the lips, the folds of a knuckle.' },
+  'sculpt:ridge': { title: 'Ridge', text: 'Stroke to raise a sharp line: a brow, a vein, the rim of a lip.' },
+  'sculpt:puff': { title: 'Puff', text: 'Stroke to swell the surface gently outwards: full lips, round cheeks, fingertips.' },
+  'sculpt:strands': { title: 'Strands', text: 'Stroke along the hair\'s direction: three fine grooves follow your finger, like combed hair.' },
   'paint:brush': { title: 'Brush', text: 'Paint where you stroke, with the material or colour picked below.' },
   'paint:fill': { title: 'Fill', text: 'Tap a part to colour all of it, up to its sharp edges: one board, the lid.' },
   'paint:pick': { title: 'Pick colour', text: 'Tap the model to pick up the colour there, then paint with it.' },
@@ -133,6 +137,10 @@ const SCULPT_CLIPS: Record<Tool, [(x: number) => number, (x: number) => number]>
   flatten: [bump(100, 45, -30), (x) => Math.max(-18, bump(100, 45, -30)(x))],
   pinch: [bump(100, 40, -18), (x) => -26 * Math.max(0, 1 - Math.abs(x - 100) / 45) ** 1.6],
   reset: [(x) => bump(70, 14, 14)(x) + bump(125, 18, -16)(x), (x) => 0.15 * (bump(70, 14, 14)(x) + bump(125, 18, -16)(x))],
+  crease: [() => 0, (x) => 20 * Math.max(0, 1 - Math.abs(x - 100) / 14) ** 1.5],
+  ridge: [() => 0, (x) => -20 * Math.max(0, 1 - Math.abs(x - 100) / 14) ** 1.5],
+  puff: [bump(100, 30, -10), bump(100, 34, -26)],
+  strands: [() => 0, (x) => [76, 100, 124].reduce((s, c) => s + 9 * Math.max(0, 1 - Math.abs(x - c) / 8) ** 1.5, 0)],
 };
 
 function ToolClip({ tool }: { tool: CardTool }) {
@@ -333,6 +341,13 @@ export function ReadyMeter({ clay, act, open, onOpen }: { clay: Clay; act: (fn: 
 export interface SendOptions {
   bake: number;
   lods: boolean;
+  /** Simple: keep close-up detail (bakes a 1024 texture and normal map). */
+  fine?: boolean;
+}
+
+/** Was any of the model made in Close-up (more detail in one area, or strokes kept to an area)? */
+export function usedCloseUp(clay: Clay): boolean {
+  return clay.project.steps.some((s) => s.cmd === 'detail.local' || (s.cmd === 'sculpt' && s.args.area !== undefined));
 }
 
 const SEND_KEY = 'clay.send';
@@ -340,7 +355,7 @@ const SEND_KEY = 'clay.send';
 export function loadSendOptions(): SendOptions {
   try {
     const s = JSON.parse(localStorage.getItem(SEND_KEY) ?? '{}');
-    return { bake: [0, 512, 1024, 2048].includes(s.bake) ? s.bake : 0, lods: s.lods === true };
+    return { bake: [0, 512, 1024, 2048].includes(s.bake) ? s.bake : 0, lods: s.lods === true, fine: s.fine !== false };
   } catch {
     return { bake: 0, lods: false };
   }
@@ -356,6 +371,8 @@ export function SendPanel({ clay, act, level, busy, onSend, onClose }: {
 }) {
   const [opts, setOpts] = useState<SendOptions>(loadSendOptions);
   const info = describe(clay);
+  const fineWork = usedCloseUp(clay);
+  const simpleOptions: SendOptions = { bake: fineWork && opts.fine !== false ? 1024 : 0, lods: false };
   const set = (o: SendOptions) => {
     setOpts(o);
     try {
@@ -398,19 +415,28 @@ export function SendPanel({ clay, act, level, busy, onSend, onClose }: {
             <span>Paint</span>
             <select value={opts.bake} onChange={(e) => set({ ...opts, bake: Number((e.target as HTMLSelectElement).value) })}>
               <option value={0}>On the corners (small file)</option>
-              <option value={512}>Baked into a 512 texture</option>
-              <option value={1024}>Baked into a 1024 texture</option>
-              <option value={2048}>Baked into a 2048 texture</option>
+              <option value={512}>Baked into 512 textures</option>
+              <option value={1024}>Baked into 1024 textures</option>
+              <option value={2048}>Baked into 2048 textures</option>
             </select>
           </label>
           <label class="check">
             <input type="checkbox" checked={opts.lods} onChange={(e) => set({ ...opts, lods: (e.target as HTMLInputElement).checked })} />
             <span>Two lighter versions too (_lod1, _lod2), for far away</span>
           </label>
-          <p class="muted small">Baking keeps painted detail that the lighter game mesh would lose. Godot also makes its own lighter versions on import.</p>
+          <p class="muted small">
+            Baking keeps detail the lighter game mesh would lose: the paint in one picture, and fine sculpted
+            shape (creases, wrinkles, strands) in a second one, a normal map. Godot also makes its own lighter versions on import.
+          </p>
         </>
       )}
-      <button class="primary-btn big" data-guide="send-save" disabled={busy || info.game_ready === 'empty'} onClick={() => onSend(level === 'advanced' ? opts : { bake: 0, lods: false })}>
+      {level === 'simple' && fineWork && (
+        <label class="check" data-guide="send-fine">
+          <input type="checkbox" checked={opts.fine !== false} onChange={(e) => set({ ...opts, fine: (e.target as HTMLInputElement).checked })} />
+          <span>Keep the fine detail from Close-up (adds two pictures to the file)</span>
+        </label>
+      )}
+      <button class="primary-btn big" data-guide="send-save" disabled={busy || info.game_ready === 'empty'} onClick={() => onSend(level === 'advanced' ? opts : simpleOptions)}>
         Save the .glb file
       </button>
       <p class="muted small">Put it in your Godot project's folder; Godot imports it by itself.</p>

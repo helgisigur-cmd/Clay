@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import type { Area } from '../core/area';
 import type { Clay, ScreenshotView } from '../core/clay';
 import type { Tool } from '../core/mesh/brushes';
 import { BonesView } from './BonesView';
@@ -14,7 +15,7 @@ export type BoneToolId = 'joints' | 'pose' | 'fixup';
 export const BONE_TOOL_IDS: BoneToolId[] = ['joints', 'pose', 'fixup'];
 
 export interface BrushSettings {
-  mode: 'sculpt' | 'paint' | 'bones';
+  mode: 'sculpt' | 'closeup' | 'paint' | 'bones';
   boneTool: BoneToolId;
   /** The chosen bone (handles, heat view and fix-up brush). */
   bone: string;
@@ -22,6 +23,8 @@ export interface BrushSettings {
   weightAdd: boolean;
   weightStrength: number;
   tool: Tool;
+  /** The Close-up workspace's tool (kept apart from Sculpt's). */
+  fineTool: Tool;
   paintTool: PaintToolId;
   /** "#rrggbb" or a preset name. */
   paint: string;
@@ -70,6 +73,11 @@ export class Viewport {
   private heightRange: [number, number] = [0, 1];
   /** A tap tool failed; the message is for the person. */
   onError: ((message: string) => void) | null = null;
+  /** Close-up with no area yet: the model was tapped here. */
+  onFocusPick: ((point: [number, number, number]) => void) | null = null;
+  /** Close-up: the part being worked on; strokes stay inside it and the rest is shaded. */
+  private _focus: Area | null = null;
+  private focusUniform = { value: 0 };
 
   private scene = new THREE.Scene();
   private camera = new THREE.PerspectiveCamera(40, 1, 0.01, 100);
@@ -93,7 +101,7 @@ export class Viewport {
   /** A press that may become a long press (the quick menu), until the finger moves. */
   private hold: { x: number; y: number; timer: number } | null = null;
   /** A fill or eyedropper tap waiting for the finger to lift (a second finger cancels it). */
-  private tap: { tool: 'fill' | 'pick' | 'once'; point: THREE.Vector3; started: number } | null = null;
+  private tap: { tool: 'fill' | 'pick' | 'once' | 'focus'; point: THREE.Vector3; started: number } | null = null;
 
   constructor(private container: HTMLElement, private clay: Clay) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
@@ -123,7 +131,7 @@ export class Viewport {
 
     this.mesh = new THREE.Mesh(
       new THREE.BufferGeometry(),
-      paintedMaterial(),
+      paintedMaterial(this.focusUniform),
     );
     // Sculpting moves the surface past its original bounds.
     this.mesh.frustumCulled = false;
@@ -164,7 +172,44 @@ export class Viewport {
       this.updateHeightRange();
       const last = clay.project.steps[clay.project.steps.length - 1];
       this.showModel(reason === 'open' || (reason === 'step' && last?.cmd === 'new'));
+      this.shadeFocus();
     });
+  }
+
+  get focus(): Area | null {
+    return this._focus;
+  }
+
+  set focus(area: Area | null) {
+    this._focus = area;
+    this.shadeFocus();
+  }
+
+  /** Close in on the area being worked on. */
+  lookAtFocus(): void {
+    if (!this._focus || !this.clay.model.mesh) return;
+    try {
+      const box = this.clay.areaInfo(this._focus).box;
+      if (!box.isEmpty()) this.controls.focus(box);
+    } catch {
+      /* the area is no longer on the model */
+    }
+  }
+
+  /** Shade everything outside the close-up area, so it is clear what the tools can reach. */
+  private shadeFocus(): void {
+    const geometry = this.clay.model.geometry;
+    let on = false;
+    if (this._focus && geometry && this._brush.mode === 'closeup') {
+      try {
+        geometry.setAttribute('focus', new THREE.BufferAttribute(this.clay.areaWeights(this._focus), 1));
+        on = true;
+      } catch {
+        /* no such area on this model */
+      }
+    }
+    if (this.focusUniform.value !== (on ? 1 : 0)) this.focusUniform.value = on ? 1 : 0;
+    this.requestFrame();
   }
 
   get brush(): BrushSettings {
@@ -178,6 +223,7 @@ export class Viewport {
       this.refreshBones();
       this.requestFrame();
     }
+    if (before.mode !== b.mode) this.shadeFocus();
   }
 
   /**
@@ -319,14 +365,28 @@ export class Viewport {
       return true;
     }
 
-    let tool = this.brush.tool;
+    const closeup = this.brush.mode === 'closeup';
+    if (closeup && !this._focus) {
+      // Close-up starts with a tap on the part to work on.
+      this.tap = { tool: 'focus', point: hit.point.clone(), started: performance.now() };
+      this.showCursor(hit, this.worldRadius(hit.point) * 0.35);
+      this.requestFrame();
+      return true;
+    }
+    let tool = closeup ? this.brush.fineTool : this.brush.tool;
     if (this.brush.invert && (tool === 'add' || tool === 'carve')) tool = tool === 'add' ? 'carve' : 'add';
     const radius = this.worldRadius(hit.point);
     const grabPlane = tool === 'grab'
       ? new THREE.Plane().setFromNormalAndCoplanarPoint(this.camera.getWorldDirection(new THREE.Vector3()), hit.point)
       : null;
     this.stroke = { started: performance.now(), radius, tool, grabPlane };
-    this.clay.beginStroke(tool, radius, this.brush.strength);
+    try {
+      this.clay.beginStroke(tool, radius, this.brush.strength, closeup ? this._focus : null);
+    } catch (err) {
+      this.stroke = null;
+      this.onError?.(err instanceof Error ? err.message : String(err));
+      return false;
+    }
     this.clay.strokePoint([hit.point.x, hit.point.y, hit.point.z, pressureOf(e)]);
     this.showCursor(hit, radius);
     this.afterDab();
@@ -538,8 +598,12 @@ export class Viewport {
     this.afterDab();
   }
 
-  private runTap(tool: 'fill' | 'pick' | 'once', point: THREE.Vector3): void {
+  private runTap(tool: 'fill' | 'pick' | 'once' | 'focus', point: THREE.Vector3): void {
     const at = [point.x, point.y, point.z];
+    if (tool === 'focus') {
+      this.onFocusPick?.([point.x, point.y, point.z]);
+      return;
+    }
     if (tool === 'once') {
       const fn = this.tapOnce;
       this.tapOnce = null;
@@ -588,7 +652,8 @@ export class Viewport {
     if (e.pointerType === 'pen') this.notePen();
     if (this.brush.mode === 'bones' && this.brush.boneTool !== 'fixup') return;
     const hit = this.pick(e, 120);
-    const tapTool = this.brush.mode === 'paint' && (this.brush.paintTool === 'fill' || this.brush.paintTool === 'pick');
+    const tapTool = (this.brush.mode === 'paint' && (this.brush.paintTool === 'fill' || this.brush.paintTool === 'pick'))
+      || (this.brush.mode === 'closeup' && !this._focus);
     if (hit) this.showCursor(hit, this.worldRadius(hit.point) * (tapTool ? 0.35 : 1));
     else this.cursor.visible = false;
     this.requestFrame();
@@ -674,6 +739,7 @@ export const DEFAULT_BRUSH: BrushSettings = {
   weightAdd: true,
   weightStrength: 0.5,
   tool: 'add',
+  fineTool: 'crease',
   paintTool: 'brush',
   paint: 'wet_wood',
   paintStrength: 1,
@@ -689,14 +755,17 @@ export const DEFAULT_BRUSH: BrushSettings = {
  * and metalness from the per-vertex `surface` attribute, so each painted
  * material shines the way it will in the game.
  */
-function paintedMaterial(): THREE.MeshStandardMaterial {
+function paintedMaterial(focusOn: { value: number }): THREE.MeshStandardMaterial {
   const material = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 1, metalness: 0 });
   material.onBeforeCompile = (shader) => {
+    // Close-up: `focus` per point (1 inside the area); outside it is shaded down while focusOn is 1.
+    shader.uniforms.focusOn = focusOn;
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec2 surface;\nvarying vec2 vSurface;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\n\tvSurface = surface;');
+      .replace('#include <common>', '#include <common>\nattribute vec2 surface;\nvarying vec2 vSurface;\nattribute float focus;\nvarying float vFocus;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\n\tvSurface = surface;\n\tvFocus = focus;');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec2 vSurface;')
+      .replace('#include <common>', '#include <common>\nvarying vec2 vSurface;\nvarying float vFocus;\nuniform float focusOn;')
+      .replace('#include <color_fragment>', '#include <color_fragment>\n\tif (focusOn > 0.5) diffuseColor.rgb *= mix(0.3, 1.0, vFocus);')
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = vSurface.x;')
       .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = vSurface.y;');
   };

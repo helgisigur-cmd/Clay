@@ -1,4 +1,5 @@
 import type * as THREE from 'three';
+import { areaTriangles, isArea, regionWeights, spotWeights, type Area } from './area';
 import { buildBaseMesh } from './mesh/baseMeshes';
 import { Stroke, isTool, type PathPoint, type StrokeOptions } from './mesh/brushes';
 import {
@@ -140,8 +141,21 @@ export class Engine {
         this.state = { ...before, mesh: new SculptMesh(raw), rig };
         return { kind: 'model', model: before, bytes: before.mesh?.byteSize ?? 0 };
       }
+      case 'detail.local': {
+        // More detail in one area only (a face, the hands), so small tools have clay to work with.
+        const mesh = this.requireMesh('detail');
+        const marked = areaTriangles(mesh, this.areaWeights(step.args.area)!);
+        if (!marked.some((m) => m)) throw new StepError('detail.local: the area has no part of the model in it.');
+        const before = this.state;
+        const raw = mesh.refine(marked);
+        const { rig, regions } = this.carryToFiner(mesh.vertexCount, raw.parents!);
+        this.state = { ...before, mesh: new SculptMesh(raw), rig, regions };
+        return { kind: 'model', model: before, bytes: before.mesh?.byteSize ?? 0 };
+      }
       case 'sculpt': {
-        const stroke = this.beginStroke(strokeOptions(step.args));
+        const options = strokeOptions(step.args);
+        options.area = this.areaWeights(step.args.area);
+        const stroke = this.beginStroke(options);
         const path = step.args.path as PathPoint[];
         for (const point of path) stroke.addPoint(point);
         const delta = stroke.end();
@@ -305,6 +319,25 @@ export class Engine {
     this.state.mesh?.dispose();
     this.state = { ...EMPTY };
     return steps.map((step) => this.apply(step));
+  }
+
+  /** How much each point may move for an area (null: no area, everything may move). */
+  areaWeights(area: unknown): Float32Array | null {
+    if (area === undefined || area === null) return null;
+    if (!isArea(area)) throw new StepError('area: must be {at: [x, y, z], radius} or {region: "head"}.');
+    const mesh = this.requireMesh('area');
+    const a = area as Area;
+    if ('region' in a) return regionWeights(mesh, this.regionMask(a.region));
+    return spotWeights(mesh, a.at, a.radius, a.symmetry === true);
+  }
+
+  /** Skin weights and regions for a finer mesh whose new points sit halfway between two old ones. */
+  private carryToFiner(oldV: number, parents: Uint32Array): { rig: Rig | null; regions: Map<string, Mask> } {
+    const rig = this.state.rig;
+    const regions = new Map<string, Mask>();
+    for (const [k, m] of this.state.regions) regions.set(k, subdivideMask(m, oldV, parents));
+    const weights = rig?.weights ? subdivideWeights(rig.weights, rig.names.length, oldV, parents) : null;
+    return { rig: rig ? { ...rig, weights } : null, regions };
   }
 
   /** The points of a named region: one you made, a body part from the bones ("left hand"), or "all". */

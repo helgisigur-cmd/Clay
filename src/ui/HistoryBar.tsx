@@ -1,11 +1,44 @@
+import { useEffect, useState } from 'preact/hooks';
 import { stepLabel, type Clay } from '../core/clay';
+import type { Viewport } from '../view/Viewport';
+
+/** Turn the view round the model, like a turntable; follows the camera when you drag too. */
+function TurnSlider({ viewport }: { viewport: Viewport }) {
+  const [deg, setDeg] = useState(() => viewport.turnDegrees);
+  useEffect(() => {
+    viewport.onTurn = setDeg;
+    setDeg(viewport.turnDegrees);
+    return () => {
+      if (viewport.onTurn === setDeg) viewport.onTurn = null;
+    };
+  }, [viewport]);
+  const side = Math.abs(deg) <= 20 ? 'front' : Math.abs(deg) >= 160 ? 'back' : deg > 0 ? 'left side' : 'right side';
+  return (
+    <div class="turn-row">
+      <span class="turn-label">Turn</span>
+      <input
+        type="range"
+        min={-180}
+        max={180}
+        step={1}
+        value={deg}
+        aria-label="Turn the view round the model"
+        aria-valuetext={`${deg} degrees, ${side}`}
+        onInput={(e) => {
+          viewport.turnDegrees = Number((e.target as HTMLInputElement).value);
+        }}
+      />
+      <button class="turn-front" onClick={() => { viewport.turnDegrees = 0; }} title="Look at the front">Front</button>
+    </div>
+  );
+}
 
 /**
  * The visible history: scrub back through every step, and forward again.
  * Moving the slider is just undo and redo, so nothing is lost until you
  * make a new change from an earlier point.
  */
-export function HistoryBar({ clay, onError }: { clay: Clay; onError(message: string): void }) {
+export function HistoryBar({ clay, viewport, onError }: { clay: Clay; viewport: Viewport | null; onError(message: string): void }) {
   const done = clay.project.steps;
   const ahead = clay.redoSteps;
   const current = done.length;
@@ -24,7 +57,8 @@ export function HistoryBar({ clay, onError }: { clay: Clay; onError(message: str
 
   if (total === 0) return null;
   return (
-    <div class="history" aria-label="History">
+    <div class="history" aria-label="Turn and history">
+      {viewport && clay.model.mesh && <TurnSlider viewport={viewport} />}
       <input
         type="range"
         min={0}

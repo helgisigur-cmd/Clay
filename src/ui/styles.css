@@ -199,6 +199,10 @@ button.on { border-color: var(--accent); color: var(--accent); }
   background: rgba(20, 19, 25, 0.8);
 }
 .history input[type='range'] { width: 100%; height: 36px; accent-color: var(--accent); margin: 0; }
+.turn-row { display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--line); padding-bottom: 2px; margin-bottom: 2px; }
+.turn-label { font-size: 13px; color: var(--muted); flex: none; }
+.history .turn-row input[type='range'] { flex: 1; min-width: 0; accent-color: #9fb4ff; }
+.turn-front { flex: none; min-height: 36px; min-width: 0; padding: 0 10px; font-size: 13px; }
 .history-label { font-size: 13px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .history-label span:first-child { color: var(--muted); margin-right: 4px; }
 .history-label em { color: var(--accent); font-style: normal; }
@@ -577,5 +581,5 @@ button.on { border-color: var(--accent); color: var(--accent); }
   .guide-card p { font-size: 13px; }
   .guide-nav button, .guide-head .close { min-height: 32px; }
   .tool-card { left: 84px; top: 8px; }
-  .tip { top: 48px; }
+  .tip { top: 48px; left: auto; right: 8px; transform: none; max-width: min(360px, 45%); }
 }

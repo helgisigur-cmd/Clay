@@ -76,6 +76,16 @@ export class TouchCamera {
     this.apply();
   }
 
+  /** How far the camera has gone round the model, in radians (0 = looking at the front), -π..π. */
+  get turn(): number {
+    return Math.atan2(Math.sin(this.theta), Math.cos(this.theta));
+  }
+
+  set turn(angle: number) {
+    this.theta = angle;
+    this.apply();
+  }
+
   /** Turn around a new point (keeps the distance and angle). */
   lookAt(point: THREE.Vector3): void {
     this.target.copy(point);

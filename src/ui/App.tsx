@@ -94,6 +94,8 @@ function loadBrush(): BrushSettings {
 export function App({ clay }: { clay: Clay }) {
   const viewHost = useRef<HTMLDivElement>(null);
   const viewport = useRef<Viewport | null>(null);
+  /** The same view, as state: parts that need it render once it exists. */
+  const [view, setView] = useState<Viewport | null>(null);
   const [, setVersion] = useState(0);
   const [saveState, setSaveState] = useState<SaveState>('saved');
   const [toast, setToast] = useState<{ text: string; error?: boolean } | null>(null);
@@ -167,6 +169,7 @@ export function App({ clay }: { clay: Clay }) {
     };
     v.onLongPress = (at) => setQuick({ ...at, tools: false });
     viewport.current = v;
+    setView(v);
     (window as unknown as { clayViewport: Viewport }).clayViewport = v;
     return () => v.dispose();
   }, [clay]);
@@ -576,7 +579,7 @@ export function App({ clay }: { clay: Clay }) {
           </section>
         )}
         <ReadyMeter clay={clay} act={act} open={meterOpen} onOpen={setMeterOpen} />
-        <HistoryBar clay={clay} onError={(m) => showToast(m, true)} />
+        <HistoryBar clay={clay} viewport={view} onError={(m) => showToast(m, true)} />
         {boning && model.mesh && (!model.rig || panel === 'template') && !shapesOpen && (
           <TemplatePicker
             clay={clay}

@@ -64,6 +64,8 @@ export class Viewport {
   onPick: ((pick: { color: string; material: string }) => void) | null = null;
   /** A finger held still on the model: show the quick menu there. */
   onLongPress: ((at: { x: number; y: number; point: [number, number, number] }) => void) | null = null;
+  /** The camera moved round the model (degrees, as the Turn slider shows it). */
+  onTurn: ((degrees: number) => void) | null = null;
   /** A tap tool failed; the message is for the person. */
   onError: ((message: string) => void) | null = null;
 
@@ -136,7 +138,10 @@ export class Viewport {
     this.scene.add(this.cursor);
 
     this.controls = new TouchCamera(this.camera, this.renderer.domElement, {
-      onChange: () => this.requestFrame(),
+      onChange: () => {
+        this.requestFrame();
+        if (this.controls) this.onTurn?.(this.turnDegrees);
+      },
       onTwoFingerTap: () => clay.canUndo && clay.run('undo'),
       onThreeFingerTap: () => clay.canRedo && clay.run('redo'),
       onStrokeStart: (e) => this.strokeStart(e),
@@ -169,6 +174,18 @@ export class Viewport {
       this.refreshBones();
       this.requestFrame();
     }
+  }
+
+  /**
+   * The Turn slider: how far the model is turned, in degrees (0 = front,
+   * positive = its front turned to the right, like a turntable).
+   */
+  get turnDegrees(): number {
+    return Math.round(THREE.MathUtils.radToDeg(-this.controls.turn));
+  }
+
+  set turnDegrees(degrees: number) {
+    this.controls.turn = THREE.MathUtils.degToRad(-degrees);
   }
 
   /** Centre the camera on the model. */

@@ -1,0 +1,203 @@
+:root {
+  --bg: #1f1e25;
+  --panel: #27262f;
+  --panel-2: #312f3a;
+  --line: #3d3b48;
+  --text: #ece8f1;
+  --muted: #a29fb0;
+  --accent: #d9a066;
+  --accent-ink: #20160c;
+  --green: #5fbf7a;
+  --yellow: #e3c04f;
+  --red: #e06a5f;
+  --tap: 48px; /* every button is at least 44 x 44 points */
+  color-scheme: dark;
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  -webkit-text-size-adjust: 100%;
+}
+
+* { box-sizing: border-box; }
+
+html, body, #app {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  overflow: hidden;
+  overscroll-behavior: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+button, select {
+  font: inherit;
+  color: inherit;
+  -webkit-tap-highlight-color: transparent;
+}
+
+button {
+  min-height: var(--tap);
+  min-width: var(--tap);
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  border-radius: 12px;
+  padding: 0 12px;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+button:active:not(:disabled) { transform: scale(0.97); }
+button:disabled { opacity: 0.4; cursor: default; }
+button:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.app {
+  height: 100%;
+  display: grid;
+  grid-template-columns: 96px 1fr 140px;
+  grid-template-rows: auto 1fr;
+  grid-template-areas:
+    'top top top'
+    'tools view side';
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+
+/* ---- top bar: brand, workspace tabs, project name ---- */
+.topbar {
+  grid-area: top;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+  min-width: 0;
+}
+.brand { font-weight: 800; font-size: 20px; color: var(--accent); letter-spacing: 0.02em; }
+.tabs { display: flex; gap: 4px; background: var(--bg); padding: 4px; border-radius: 14px; }
+.tab { border: none; background: transparent; padding: 0 16px; }
+.tab.active { background: var(--panel-2); box-shadow: inset 0 0 0 1px var(--line); }
+.tab[aria-disabled] { color: var(--muted); }
+.project-name {
+  margin-left: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: center;
+  border: none;
+  background: transparent;
+  min-width: 0;
+  text-align: right;
+}
+.project-name .name { font-weight: 600; max-width: 40vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.save-state { font-size: 12px; color: var(--muted); }
+.save-state.failed { color: var(--red); }
+
+/* ---- left tool bar ---- */
+.toolbar {
+  grid-area: tools;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 8px;
+  background: var(--panel);
+  border-right: 1px solid var(--line);
+  overflow-y: auto;
+}
+.toolbar-title { font-size: 12px; color: var(--muted); text-align: center; }
+.tool {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 8px 4px;
+  font-size: 12px;
+}
+.tool.active { border-color: var(--accent); color: var(--accent); }
+
+/* ---- 3D view ---- */
+.viewport { grid-area: view; position: relative; min-width: 0; min-height: 0; overflow: hidden; }
+.viewport-canvas { display: block; width: 100%; height: 100%; }
+.empty-hint {
+  position: absolute; inset: 0; display: grid; place-items: center;
+  color: var(--muted); pointer-events: none;
+}
+.meter {
+  position: absolute; left: 12px; bottom: 12px;
+  display: flex; align-items: center; gap: 8px;
+  padding: 6px 12px; border-radius: 999px;
+  background: rgba(20, 19, 25, 0.75); font-size: 13px; pointer-events: none;
+}
+.meter .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--muted); }
+.meter.green .dot { background: var(--green); }
+.meter.yellow .dot { background: var(--yellow); }
+.meter.red .dot { background: var(--red); }
+
+/* ---- right side bar ---- */
+.sidebar {
+  grid-area: side;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 8px;
+  background: var(--panel);
+  border-left: 1px solid var(--line);
+  overflow-y: auto;
+}
+.sidebar .spacer { flex: 1; min-height: 8px; }
+.side.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 700; }
+.budget { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+.budget select {
+  min-height: var(--tap); border-radius: 12px; border: 1px solid var(--line);
+  background: var(--panel-2); padding: 0 8px; font-size: 14px;
+}
+
+.toast {
+  position: fixed; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom)); transform: translateX(-50%);
+  max-width: min(520px, calc(100vw - 32px));
+  padding: 12px 16px; border-radius: 14px;
+  background: #3a3846; border: 1px solid var(--line); box-shadow: 0 8px 30px rgba(0, 0, 0, 0.4);
+  font-size: 14px; z-index: 10;
+}
+.toast.error { border-color: var(--red); }
+
+/* ---- phone: the model fills the screen, tools move to bottom bars ---- */
+@media (max-width: 700px), (max-height: 480px) and (max-width: 1000px) {
+  .app {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto 1fr auto auto;
+    grid-template-areas: 'top' 'view' 'tools' 'side';
+  }
+  .topbar { gap: 8px; padding: 6px 8px; }
+  .brand { display: none; }
+  .tab { padding: 0 10px; }
+  .toolbar, .sidebar {
+    flex-direction: row;
+    overflow-x: auto;
+    overflow-y: hidden;
+    border: none;
+    border-top: 1px solid var(--line);
+    padding: 6px 8px;
+  }
+  .toolbar-title, .sidebar .spacer { display: none; }
+  .tool { flex-direction: row; padding: 0 10px; flex: none; }
+  .side { flex: none; }
+  .side.primary { order: -1; } /* the main action never scrolls out of sight */
+  .budget { flex-direction: row; align-items: center; flex: none; }
+  .budget span { display: none; }
+}
+
+@media (max-height: 480px) and (max-width: 1000px) {
+  /* phone in landscape: one side column each, to leave height for the model */
+  .app {
+    grid-template-columns: auto 1fr auto;
+    grid-template-rows: auto 1fr;
+    grid-template-areas: 'top top top' 'tools view side';
+  }
+  .toolbar, .sidebar { flex-direction: column; overflow-y: auto; overflow-x: hidden; border-top: none; }
+  .tool { flex-direction: column; padding: 4px; font-size: 11px; }
+  .budget { flex-direction: column; align-items: stretch; }
+  .toolbar { width: 84px; }
+  .sidebar { width: 116px; }
+  .budget select { width: 100%; font-size: 12px; }
+  .topbar { padding: 2px 8px; }
+}

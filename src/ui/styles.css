@@ -145,6 +145,9 @@ button.on { border-color: var(--accent); color: var(--accent); }
 }
 .tool.active { border-color: var(--accent); color: var(--accent); background: #3a3240; }
 
+.toolbar-divider { height: 1px; background: var(--line); margin: 2px 4px; flex: none; }
+.new-shape { color: var(--accent); }
+
 /* ---- 3D view ---- */
 .viewport { grid-area: view; position: relative; min-width: 0; min-height: 0; overflow: hidden; }
 .viewport-canvas { display: block; width: 100%; height: 100%; }
@@ -199,6 +202,19 @@ button.on { border-color: var(--accent); color: var(--accent); }
 .invert.on { background: var(--accent); color: var(--accent-ink); }
 .detail { display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: var(--muted); text-align: center; }
 .detail button { min-height: 40px; font-size: 13px; }
+
+/* ---- shape picker ---- */
+.shape-picker {
+  position: absolute; top: 12px; left: 12px; z-index: 4;
+  width: min(380px, calc(100% - 24px));
+  display: flex; flex-direction: column; gap: 10px;
+  padding: 12px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 16px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
+}
+.shape-picker-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.shape-picker-grid button { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 12px 4px; min-height: 76px; }
+.shape-picker p { margin: 0; font-size: 12px; }
 
 /* ---- script panel ---- */
 .panel {
@@ -258,6 +274,8 @@ button.on { border-color: var(--accent); color: var(--accent); }
   .top-actions button { flex: none; padding: 0 10px; }
   .project-name .name { max-width: 40vw; }
   .toolbar { flex-direction: row; overflow-x: auto; overflow-y: hidden; border: none; border-top: 1px solid var(--line); padding: 6px 8px; }
+  .toolbar-divider { width: 1px; height: auto; margin: 4px 2px; }
+  .shape-picker { top: auto; bottom: 8px; left: 8px; right: 8px; width: auto; }
   .tool { flex: none; min-width: 64px; }
   .sidebar { padding: 8px 6px; }
   .vslider-track { width: 40px; }

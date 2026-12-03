@@ -71,6 +71,7 @@ export function App({ clay }: { clay: Clay }) {
   };
   const [penSeen, setPenSeen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [shapesOpen, setShapesOpen] = useState(false);
   const [scriptOpen, setScriptOpen] = useState(false);
 
   const showToast = (text: string, error = false) => setToast({ text, error });
@@ -291,6 +292,21 @@ export function App({ clay }: { clay: Clay }) {
       </header>
 
       <aside class="toolbar" aria-label="Sculpt tools">
+        <button
+          class={`tool new-shape ${shapesOpen ? 'active' : ''}`}
+          aria-expanded={shapesOpen}
+          onClick={() => setShapesOpen((o) => !o)}
+          title="Start from a basic shape"
+        >
+          <svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true">
+            <g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4 8l7-3.5L18 8v7l-7 3.5L4 15z" />
+              <path d="M18 15.5v5M15.5 18h5" />
+            </g>
+          </svg>
+          <span>New shape</span>
+        </button>
+        <div class="toolbar-divider" />
         {TOOLS.map((t, i) => (
           <button
             key={t}
@@ -305,8 +321,39 @@ export function App({ clay }: { clay: Clay }) {
         ))}
       </aside>
 
-      <main class="viewport" ref={viewHost} onPointerDown={() => menuOpen && setMenuOpen(false)}>
-        {!model.mesh && <div class="empty-hint">Open File and pick a shape to start from.</div>}
+      <main
+        class="viewport"
+        ref={viewHost}
+        onPointerDown={(e) => {
+          if (menuOpen) setMenuOpen(false);
+          if (shapesOpen && !(e.target as HTMLElement).closest('.shape-picker')) setShapesOpen(false);
+        }}
+      >
+        {!model.mesh && !shapesOpen && <div class="empty-hint">Tap New shape to pick a shape to start from.</div>}
+        {(shapesOpen || !model.mesh) && (
+          <section class="shape-picker" aria-label="Start from a shape">
+            <header class="panel-head">
+              <h2>Start from a shape</h2>
+              {model.mesh && <button class="close" onClick={() => setShapesOpen(false)}>Close</button>}
+            </header>
+            <div class="shape-picker-grid">
+              {SHAPE_NAMES.map((s) => (
+                <button
+                  key={s}
+                  class={model.shape === s ? 'on' : ''}
+                  onClick={() => {
+                    setShapesOpen(false);
+                    act(() => clay.run('new', { shape: s }));
+                  }}
+                >
+                  <ShapeIcon shape={s} />
+                  <span>{SHAPES[s].label}</span>
+                </button>
+              ))}
+            </div>
+            {model.mesh && <p class="muted">Your current model stays in the history: undo brings it back.</p>}
+          </section>
+        )}
         <div class="meter green" title={info.text}>
           <span class="dot" />
           {model.mesh

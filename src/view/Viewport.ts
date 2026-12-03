@@ -64,8 +64,10 @@ export class Viewport {
   onPick: ((pick: { color: string; material: string }) => void) | null = null;
   /** A finger held still on the model: show the quick menu there. */
   onLongPress: ((at: { x: number; y: number; point: [number, number, number] }) => void) | null = null;
-  /** The camera moved round the model (degrees, as the Turn slider shows it). */
-  onTurn: ((degrees: number) => void) | null = null;
+  /** Things that follow the camera (the Turn and Up/down sliders). */
+  private cameraListeners = new Set<() => void>();
+  /** The model's height range (min y, max y), kept for the Up/down slider. */
+  private heightRange: [number, number] = [0, 1];
   /** A tap tool failed; the message is for the person. */
   onError: ((message: string) => void) | null = null;
 
@@ -140,7 +142,7 @@ export class Viewport {
     this.controls = new TouchCamera(this.camera, this.renderer.domElement, {
       onChange: () => {
         this.requestFrame();
-        if (this.controls) this.onTurn?.(this.turnDegrees);
+        if (this.controls) for (const fn of this.cameraListeners) fn();
       },
       onTwoFingerTap: () => clay.canUndo && clay.run('undo'),
       onThreeFingerTap: () => clay.canRedo && clay.run('redo'),
@@ -157,7 +159,9 @@ export class Viewport {
 
     this.showModel(true);
     clay.view = { screenshot: (view, size) => Promise.resolve(this.screenshot(view, size)) };
+    this.updateHeightRange();
     this.unsubscribe = clay.onChange((reason) => {
+      this.updateHeightRange();
       const last = clay.project.steps[clay.project.steps.length - 1];
       this.showModel(reason === 'open' || (reason === 'step' && last?.cmd === 'new'));
     });
@@ -186,6 +190,33 @@ export class Viewport {
 
   set turnDegrees(degrees: number) {
     this.controls.turn = THREE.MathUtils.degToRad(-degrees);
+  }
+
+  /** Call `fn` whenever the camera moves; returns a function that stops it. */
+  onCamera(fn: () => void): () => void {
+    this.cameraListeners.add(fn);
+    return () => this.cameraListeners.delete(fn);
+  }
+
+  /**
+   * The Up/down slider: where on the model the view looks, from 0 (its
+   * lowest point, the feet) to 1 (its top, the head). Values outside 0..1
+   * mean the view was moved above or below the model.
+   */
+  get lookHeight(): number {
+    const [lo, hi] = this.heightRange;
+    return (this.controls.target.y - lo) / Math.max(1e-6, hi - lo);
+  }
+
+  set lookHeight(f: number) {
+    const [lo, hi] = this.heightRange;
+    this.controls.height = lo + f * (hi - lo);
+  }
+
+  private updateHeightRange(): void {
+    const box = this.clay.model.mesh?.bounds();
+    if (box) this.heightRange = [box.min.y, box.max.y];
+    for (const fn of this.cameraListeners) fn();
   }
 
   /** Centre the camera on the model. */

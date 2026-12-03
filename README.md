@@ -49,6 +49,7 @@ Safari and choose **Share → Add to Home Screen** to install it.
 | Hold a tool button | A 3-second clip and one sentence on what it does |
 | Hold a finger still on the model | Quick menu: pick colour here, change tool, centre view here |
 | **Turn** slider (bottom bar), **Front** | Spin the view round the model like a turntable; back to the front view |
+| **Up/down** slider (right edge of the view) | Move the view up and down the model: top for a face, bottom for the feet |
 
 **Simple and Advanced.** New people start in **Simple** (File menu to
 switch): fewer tools (no Grab, Pinch or Fix-up), no Script, no material

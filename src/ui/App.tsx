@@ -14,6 +14,7 @@ import { BoneSteps, TemplatePicker } from './BonesPanels';
 import { ClaudePanel, MakeBox, PartsPanel } from './ClaudePanels';
 import { Bridge, type BridgeStatus } from '../core/bridge';
 import { deliverFile, pickTextFile } from './files';
+import { HeightSlider } from './HeightSlider';
 import { HistoryBar } from './HistoryBar';
 import { BoneToolIcon, PaintToolIcon, ShapeIcon, ToolIcon } from './icons';
 import { GodotTips, Palette, RecipePanel, WearPanel } from './PaintPanels';
@@ -579,6 +580,7 @@ export function App({ clay }: { clay: Clay }) {
           </section>
         )}
         <ReadyMeter clay={clay} act={act} open={meterOpen} onOpen={setMeterOpen} />
+        {view && model.mesh && <HeightSlider viewport={view} />}
         <HistoryBar clay={clay} viewport={view} onError={(m) => showToast(m, true)} />
         {boning && model.mesh && (!model.rig || panel === 'template') && !shapesOpen && (
           <TemplatePicker

@@ -86,6 +86,12 @@ export class TouchCamera {
     this.apply();
   }
 
+  /** Move the point the camera looks at up or down (metres), keeping the angle and distance. */
+  set height(y: number) {
+    this.target.y = y;
+    this.apply();
+  }
+
   /** Turn around a new point (keeps the distance and angle). */
   lookAt(point: THREE.Vector3): void {
     this.target.copy(point);

@@ -6,11 +6,8 @@ import type { Viewport } from '../view/Viewport';
 function TurnSlider({ viewport }: { viewport: Viewport }) {
   const [deg, setDeg] = useState(() => viewport.turnDegrees);
   useEffect(() => {
-    viewport.onTurn = setDeg;
     setDeg(viewport.turnDegrees);
-    return () => {
-      if (viewport.onTurn === setDeg) viewport.onTurn = null;
-    };
+    return viewport.onCamera(() => setDeg(viewport.turnDegrees));
   }, [viewport]);
   const side = Math.abs(deg) <= 20 ? 'front' : Math.abs(deg) >= 160 ? 'back' : deg > 0 ? 'left side' : 'right side';
   return (

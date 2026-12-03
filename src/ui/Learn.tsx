@@ -28,7 +28,7 @@ export function saveLevel(level: Level): void {
 }
 
 /** Sculpt tools in Simple: the ones that are hard to get wrong. */
-export const SIMPLE_TOOLS: Tool[] = ['add', 'carve', 'smooth', 'flatten', 'reset'];
+export const SIMPLE_TOOLS: Tool[] = ['add', 'carve', 'smooth', 'flatten', 'pinch', 'reset'];
 export const SIMPLE_BONE_TOOLS: BoneToolId[] = ['joints', 'pose'];
 
 /* ==== Holding a button: tool cards ================================================ */

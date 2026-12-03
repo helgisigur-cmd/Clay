@@ -52,7 +52,7 @@ Safari and choose **Share → Add to Home Screen** to install it.
 | **Up/down** slider (right edge of the view) | Move the view up and down the model: top for a face, bottom for the feet |
 
 **Simple and Advanced.** New people start in **Simple** (File menu to
-switch): fewer tools (no Grab, Pinch or Fix-up), no Script, no material
+switch): fewer tools (no Grab or Fix-up), no Script, no material
 editing, no named Parts, no export options. **Advanced** shows everything.
 
 **Learn with a project** (File menu, or "New here?" in the shape picker)

@@ -12,8 +12,10 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "meshoptimizer": "^1.3.0",
     "preact": "^10.29.8",
-    "three": "^0.187.0"
+    "three": "^0.187.0",
+    "three-mesh-bvh": "^0.10.0"
   },
   "devDependencies": {
     "@types/node": "^22.20.7",

@@ -30,7 +30,7 @@ export interface ClayProject {
   name: string;
   created: string;
   modified: string;
-  settings: { budget: Budget };
+  settings: { budget: Budget; symmetry: boolean };
   steps: Step[];
   checkpoints: Checkpoint[];
 }

@@ -8,12 +8,22 @@ import * as THREE from 'three';
  *   two-finger tap / three-finger tap       undo / redo (reported via callbacks)
  *   right or middle mouse drag, wheel       pan, zoom (desktop)
  *
+ * A one-finger drag that starts on the model can be claimed by a brush
+ * (`onStrokeStart` returns true). If a second finger lands during it, the
+ * brush is told (`onStrokeInterrupt`) and the camera takes both fingers.
+ *
  * The camera only redraws when something moves: `onChange` asks for a frame.
  */
 export interface TouchCameraOptions {
   onChange(): void;
   onTwoFingerTap?(): void;
   onThreeFingerTap?(): void;
+  onStrokeStart?(e: PointerEvent): boolean;
+  onStrokeMove?(e: PointerEvent): void;
+  onStrokeEnd?(e: PointerEvent): void;
+  onStrokeInterrupt?(): void;
+  /** Mouse or pen moving with nothing pressed (to show the brush outline). */
+  onHover?(e: PointerEvent | null): void;
 }
 
 interface Pointer {
@@ -35,6 +45,7 @@ export class TouchCamera {
   private pointers = new Map<number, Pointer>();
   private gesture: { distance: number; angle: number; mid: THREE.Vector2 } | null = null;
   private tap: { count: number; start: number; moved: number } | null = null;
+  private claimed: number | null = null;
 
   constructor(
     private camera: THREE.PerspectiveCamera,
@@ -46,6 +57,7 @@ export class TouchCamera {
     element.addEventListener('pointermove', this.onMove);
     element.addEventListener('pointerup', this.onUp);
     element.addEventListener('pointercancel', this.onUp);
+    element.addEventListener('pointerleave', this.onLeave);
     element.addEventListener('wheel', this.onWheel, { passive: false });
     element.addEventListener('contextmenu', (e) => e.preventDefault());
     this.apply();
@@ -69,6 +81,7 @@ export class TouchCamera {
     this.element.removeEventListener('pointermove', this.onMove);
     this.element.removeEventListener('pointerup', this.onUp);
     this.element.removeEventListener('pointercancel', this.onUp);
+    this.element.removeEventListener('pointerleave', this.onLeave);
     this.element.removeEventListener('wheel', this.onWheel);
   }
 
@@ -108,7 +121,7 @@ export class TouchCamera {
   }
 
   private twoFingerState() {
-    const [a, b] = [...this.pointers.values()];
+    const [a, b] = [...this.pointers.values()].slice(0, 2);
     return {
       distance: Math.hypot(b.x - a.x, b.y - a.y),
       angle: Math.atan2(b.y - a.y, b.x - a.x),
@@ -119,6 +132,17 @@ export class TouchCamera {
   private onDown = (e: PointerEvent) => {
     this.element.setPointerCapture(e.pointerId);
     this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, button: e.button });
+    this.options.onHover?.(null);
+    if (this.pointers.size === 1 && e.button === 0 && !e.shiftKey && this.options.onStrokeStart?.(e)) {
+      this.claimed = e.pointerId;
+      this.tap = null;
+      return;
+    }
+    if (this.claimed !== null) {
+      // A second finger: the camera gets the gesture, the brush lets go.
+      this.options.onStrokeInterrupt?.();
+      this.claimed = null;
+    }
     if (e.pointerType === 'touch') {
       if (this.pointers.size === 1) this.tap = { count: 1, start: performance.now(), moved: 0 };
       else if (this.tap) this.tap.count = Math.max(this.tap.count, this.pointers.size);
@@ -128,7 +152,16 @@ export class TouchCamera {
 
   private onMove = (e: PointerEvent) => {
     const p = this.pointers.get(e.pointerId);
-    if (!p) return;
+    if (!p) {
+      if (e.pointerType !== 'touch') this.options.onHover?.(e);
+      return;
+    }
+    if (e.pointerId === this.claimed) {
+      p.x = e.clientX;
+      p.y = e.clientY;
+      this.options.onStrokeMove?.(e);
+      return;
+    }
     const dx = e.clientX - p.x;
     const dy = e.clientY - p.y;
     p.x = e.clientX;
@@ -154,6 +187,10 @@ export class TouchCamera {
 
   private onUp = (e: PointerEvent) => {
     this.pointers.delete(e.pointerId);
+    if (e.pointerId === this.claimed) {
+      this.claimed = null;
+      this.options.onStrokeEnd?.(e);
+    }
     if (this.pointers.size === 0 && this.tap) {
       const quick = performance.now() - this.tap.start < TAP_MS && this.tap.moved < TAP_MOVE_PX * this.tap.count;
       if (quick && this.tap.count === 2) this.options.onTwoFingerTap?.();
@@ -161,6 +198,10 @@ export class TouchCamera {
       this.tap = null;
     }
     this.gesture = this.pointers.size === 2 ? this.twoFingerState() : null;
+  };
+
+  private onLeave = (e: PointerEvent) => {
+    if (!this.pointers.has(e.pointerId)) this.options.onHover?.(null);
   };
 
   private onWheel = (e: WheelEvent) => {

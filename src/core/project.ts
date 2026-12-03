@@ -13,7 +13,7 @@ export function newProject(name = 'untitled'): ClayProject {
     name,
     created: now,
     modified: now,
-    settings: { budget: 'prop' },
+    settings: { budget: 'prop', symmetry: false },
     steps: [],
     checkpoints: [],
   };
@@ -54,7 +54,7 @@ export function parseProject(text: string): ClayProject {
     ...fresh,
     created: typeof data.created === 'string' ? data.created : fresh.created,
     modified: typeof data.modified === 'string' ? data.modified : fresh.modified,
-    settings: { budget },
+    settings: { budget, symmetry: settings.symmetry === true },
     steps: data.steps as ClayProject['steps'],
     checkpoints: Array.isArray(data.checkpoints) ? (data.checkpoints as ClayProject['checkpoints']) : [],
   };

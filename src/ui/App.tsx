@@ -1,22 +1,56 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { Clay } from '../core/clay';
-import { describe } from '../core/clay';
+import { TOOL_LABELS, describe } from '../core/clay';
 import type { GlbFile } from '../core/exportGlb';
+import { TOOLS, type Tool } from '../core/mesh/brushes';
+import { DETAILS, type Detail } from '../core/model';
 import { FILE_EXTENSION } from '../core/project';
 import { SHAPES, SHAPE_NAMES } from '../core/shapes';
 import { saveAutosave } from '../core/storage';
 import { BUDGET_TRIANGLES, type Budget } from '../core/types';
-import { Viewport } from '../view/Viewport';
+import { Viewport, type BrushSettings } from '../view/Viewport';
 import { deliverFile, pickTextFile } from './files';
-import { ShapeIcon } from './icons';
+import { HistoryBar } from './HistoryBar';
+import { ShapeIcon, ToolIcon } from './icons';
+import { ScriptPanel } from './ScriptPanel';
+import { VSlider } from './VSlider';
 
 type SaveState = 'saved' | 'saving' | 'failed';
 
 const WORKSPACES = [
-  { id: 'sculpt', label: 'Sculpt', ready: true, note: 'Sculpt tools arrive in phase 1.' },
-  { id: 'paint', label: 'Paint', ready: false, note: 'Paint arrives in phase 2.' },
-  { id: 'bones', label: 'Bones', ready: false, note: 'Bones arrive in phase 3.' },
+  { id: 'sculpt', label: 'Sculpt', note: '' },
+  { id: 'paint', label: 'Paint', note: 'Paint arrives in phase 2.' },
+  { id: 'bones', label: 'Bones', note: 'Bones arrive in phase 3.' },
 ] as const;
+
+const DETAIL_LABELS: Record<Detail, string> = { low: 'Low', medium: 'Med', high: 'High' };
+
+const TOOL_HINTS: Record<Tool, string> = {
+  add: 'Builds the surface up where you stroke',
+  carve: 'Digs into the surface',
+  smooth: 'Evens out bumps',
+  grab: 'Pulls a whole area like taffy',
+  flatten: 'Presses the surface flat',
+  pinch: 'Pulls the surface into a sharp edge',
+};
+
+const BRUSH_KEY = 'clay.brush';
+
+function loadBrush(): BrushSettings {
+  const fallback: BrushSettings = { tool: 'add', sizePx: 40, strength: 0.5, invert: false, stylusOnly: false };
+  try {
+    const saved = JSON.parse(localStorage.getItem(BRUSH_KEY) ?? '{}');
+    return {
+      ...fallback,
+      tool: TOOLS.includes(saved.tool) ? saved.tool : fallback.tool,
+      sizePx: typeof saved.sizePx === 'number' ? saved.sizePx : fallback.sizePx,
+      strength: typeof saved.strength === 'number' ? saved.strength : fallback.strength,
+      stylusOnly: saved.stylusOnly === true,
+    };
+  } catch {
+    return fallback;
+  }
+}
 
 export function App({ clay }: { clay: Clay }) {
   const viewHost = useRef<HTMLDivElement>(null);
@@ -25,12 +59,39 @@ export function App({ clay }: { clay: Clay }) {
   const [saveState, setSaveState] = useState<SaveState>('saved');
   const [toast, setToast] = useState<{ text: string; error?: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [brush, setBrushState] = useState<BrushSettings>(loadBrush);
+  const brushRef = useRef(brush);
+  /** Update the brush now, not on the next render: a stroke may start right after a tap. */
+  const setBrush = (change: (b: BrushSettings) => BrushSettings) => {
+    const next = change(brushRef.current);
+    if (next === brushRef.current) return;
+    brushRef.current = next;
+    if (viewport.current) viewport.current.brush = next;
+    setBrushState(next);
+  };
+  const [penSeen, setPenSeen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [scriptOpen, setScriptOpen] = useState(false);
+
+  const showToast = (text: string, error = false) => setToast({ text, error });
 
   // Mount the 3D view once.
   useEffect(() => {
-    viewport.current = new Viewport(viewHost.current!, clay);
-    return () => viewport.current?.dispose();
+    const v = new Viewport(viewHost.current!, clay);
+    v.brush = brushRef.current;
+    v.onPenSeen = () => setPenSeen(true);
+    viewport.current = v;
+    return () => v.dispose();
   }, [clay]);
+
+  // Remember the brush between visits.
+  useEffect(() => {
+    try {
+      localStorage.setItem(BRUSH_KEY, JSON.stringify({ ...brush, invert: false }));
+    } catch {
+      /* not remembered in private mode */
+    }
+  }, [brush]);
 
   // Re-render on every change, and autosave a moment after it.
   useEffect(() => {
@@ -66,12 +127,19 @@ export function App({ clay }: { clay: Clay }) {
     };
   }, [clay]);
 
-  // Desktop keyboard shortcuts.
+  // Desktop keyboard shortcuts: Ctrl/Cmd+Z, Shift for redo; 1-6 pick a tool; [ ] brush size.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'z') return;
-      e.preventDefault();
-      act(() => clay.run(e.shiftKey ? 'redo' : 'undo'));
+      const target = e.target as HTMLElement;
+      if (target.closest('textarea, input, select')) return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        act(() => clay.run(e.shiftKey ? 'redo' : 'undo'));
+      } else if (!e.ctrlKey && !e.metaKey && /^[1-6]$/.test(e.key)) {
+        setBrush((b) => ({ ...b, tool: TOOLS[Number(e.key) - 1] }));
+      } else if (e.key === '[' || e.key === ']') {
+        setBrush((b) => ({ ...b, sizePx: Math.min(160, Math.max(8, b.sizePx + (e.key === ']' ? 6 : -6))) }));
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -86,9 +154,9 @@ export function App({ clay }: { clay: Clay }) {
   function act(fn: () => unknown, success?: string) {
     try {
       fn();
-      if (success) setToast({ text: success });
+      if (success) showToast(success);
     } catch (err) {
-      setToast({ text: err instanceof Error ? err.message : String(err), error: true });
+      showToast(err instanceof Error ? err.message : String(err), true);
     }
   }
 
@@ -96,9 +164,9 @@ export function App({ clay }: { clay: Clay }) {
     setBusy(true);
     try {
       const msg = await fn();
-      if (msg) setToast({ text: msg });
+      if (msg) showToast(msg);
     } catch (err) {
-      setToast({ text: err instanceof Error ? err.message : String(err), error: true });
+      showToast(err instanceof Error ? err.message : String(err), true);
     } finally {
       setBusy(false);
     }
@@ -106,8 +174,12 @@ export function App({ clay }: { clay: Clay }) {
 
   const info = describe(clay);
   const project = clay.project;
+  const model = clay.model;
+  const lowTriangles = model.triangles / 4 ** DETAILS.indexOf(model.detail);
+  const detailAllowed = (d: Detail) => lowTriangles * 4 ** DETAILS.indexOf(d) <= clay.maxTriangles;
 
   const rename = () => {
+    setMenuOpen(false);
     const name = window.prompt('Name this model (the game file takes this name):', project.name);
     if (name !== null && name.trim()) act(() => clay.run('rename', { name }));
   };
@@ -117,11 +189,12 @@ export function App({ clay }: { clay: Clay }) {
       const file = (await clay.run('export')) as GlbFile;
       const how = await deliverFile(file.fileName, file.data, 'model/gltf-binary');
       if (how === 'cancelled') return null;
-      return `${file.fileName} is ready. Put it in your Godot project's assets folder.`;
+      return `${file.fileName} is ready (${file.triangles.toLocaleString('en')} triangles). Put it in your Godot project's assets folder.`;
     });
 
   const saveFile = () =>
     actAsync(async () => {
+      setMenuOpen(false);
       const { fileName, text } = clay.run('save') as { fileName: string; text: string };
       const how = await deliverFile(fileName, text, 'application/json');
       return how === 'cancelled' ? null : `Saved ${fileName}.`;
@@ -129,11 +202,23 @@ export function App({ clay }: { clay: Clay }) {
 
   const openFile = () =>
     actAsync(async () => {
+      setMenuOpen(false);
       const picked = await pickTextFile(`${FILE_EXTENSION},application/json`);
       if (!picked) return null;
       clay.run('open', { text: picked.text });
       return `Opened ${picked.name}.`;
     });
+
+  const setDetail = (d: Detail) => {
+    if (d === model.detail) return;
+    if (DETAILS.indexOf(d) < DETAILS.indexOf(model.detail)) {
+      showToast('Detail only goes up. Use undo (or the history slider) to go back to a lower level.');
+      return;
+    }
+    act(() => clay.run('detail', { level: d }));
+  };
+
+  const invert = (on: boolean) => setBrush((b) => (b.invert === on ? b : { ...b, invert: on }));
 
   return (
     <div class="app">
@@ -145,13 +230,58 @@ export function App({ clay }: { clay: Clay }) {
               key={w.id}
               class={`tab ${w.id === 'sculpt' ? 'active' : ''}`}
               aria-pressed={w.id === 'sculpt'}
-              onClick={() => w.id !== 'sculpt' && setToast({ text: w.note })}
-              aria-disabled={!w.ready || undefined}
+              aria-disabled={w.id !== 'sculpt' || undefined}
+              onClick={() => w.note && showToast(w.note)}
             >
               {w.label}
             </button>
           ))}
         </nav>
+        <div class="top-actions">
+          <button onClick={() => act(() => clay.run('undo'))} disabled={!clay.canUndo} title="Undo (two-finger tap)">Undo</button>
+          <button onClick={() => act(() => clay.run('redo'))} disabled={!clay.canRedo} title="Redo (three-finger tap)">Redo</button>
+          <button class={scriptOpen ? 'on' : ''} onClick={() => setScriptOpen((o) => !o)} aria-pressed={scriptOpen}>Script</button>
+          <div class="menu-wrap">
+            <button onClick={() => setMenuOpen((o) => !o)} aria-expanded={menuOpen}>File</button>
+            {menuOpen && (
+              <div class="menu" role="menu">
+                <div class="menu-title">Start from</div>
+                <div class="shape-grid">
+                  {SHAPE_NAMES.map((s) => (
+                    <button
+                      key={s}
+                      role="menuitem"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        act(() => clay.run('new', { shape: s }));
+                      }}
+                    >
+                      <ShapeIcon shape={s} />
+                      <span>{SHAPES[s].label}</span>
+                    </button>
+                  ))}
+                </div>
+                <button role="menuitem" onClick={rename}>Rename…</button>
+                <label class="budget">
+                  <span>Game budget</span>
+                  <select
+                    value={project.settings.budget}
+                    onChange={(e) => act(() => clay.run('budget', { budget: (e.target as HTMLSelectElement).value }))}
+                  >
+                    {(Object.keys(BUDGET_TRIANGLES) as Budget[]).map((b) => (
+                      <option key={b} value={b}>
+                        {b[0].toUpperCase() + b.slice(1)} · {BUDGET_TRIANGLES[b].toLocaleString('en')} triangles
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <button role="menuitem" onClick={openFile} disabled={busy}>Open .clay…</button>
+                <button role="menuitem" onClick={saveFile} disabled={busy}>Save .clay</button>
+              </div>
+            )}
+          </div>
+          <button class="primary" onClick={sendToGame} disabled={busy || !model.mesh}>Send to game</button>
+        </div>
         <button class="project-name" onClick={rename} title="Rename">
           <span class="name">{project.name}</span>
           <span class={`save-state ${saveState}`}>
@@ -160,57 +290,103 @@ export function App({ clay }: { clay: Clay }) {
         </button>
       </header>
 
-      <aside class="toolbar" aria-label="Start from a shape">
-        <div class="toolbar-title">Start from</div>
-        {SHAPE_NAMES.map((s) => (
+      <aside class="toolbar" aria-label="Sculpt tools">
+        {TOOLS.map((t, i) => (
           <button
-            key={s}
-            class={`tool ${info.shape === s ? 'active' : ''}`}
-            onClick={() => act(() => clay.run('new', { shape: s }))}
-            title={`Start from a ${SHAPES[s].label.toLowerCase()}`}
+            key={t}
+            class={`tool ${brush.tool === t ? 'active' : ''}`}
+            aria-pressed={brush.tool === t}
+            onClick={() => setBrush((b) => ({ ...b, tool: t }))}
+            title={`${TOOL_LABELS[t]}: ${TOOL_HINTS[t]} (${i + 1})`}
           >
-            <ShapeIcon shape={s} />
-            <span>{SHAPES[s].label}</span>
+            <ToolIcon tool={t} />
+            <span>{TOOL_LABELS[t]}</span>
           </button>
         ))}
       </aside>
 
-      <main class="viewport" ref={viewHost}>
-        {!clay.model.geometry && <div class="empty-hint">Pick a shape to start from.</div>}
-        <div class={`meter ${info.game_ready}`} title={info.text}>
+      <main class="viewport" ref={viewHost} onPointerDown={() => menuOpen && setMenuOpen(false)}>
+        {!model.mesh && <div class="empty-hint">Open File and pick a shape to start from.</div>}
+        <div class="meter green" title={info.text}>
           <span class="dot" />
-          {info.game_ready === 'empty' ? 'No model' : `${info.triangles.toLocaleString('en')} / ${info.budget_triangles.toLocaleString('en')} triangles`}
+          {model.mesh
+            ? `${model.triangles.toLocaleString('en')} sculpt · ${info.game_triangles.toLocaleString('en')} in game`
+            : 'No model'}
         </div>
+        <HistoryBar clay={clay} onError={(m) => showToast(m, true)} />
+        {scriptOpen && <ScriptPanel clay={clay} onClose={() => setScriptOpen(false)} onToast={showToast} />}
       </main>
 
-      <aside class="sidebar" aria-label="History and files">
-        <button class="side" onClick={() => act(() => clay.run('undo'))} disabled={!clay.canUndo} title="Undo (two-finger tap)">
-          Undo
+      <aside class="sidebar" aria-label="Brush">
+        <div class="sliders">
+          <VSlider
+            label="Size"
+            value={brush.sizePx}
+            min={8}
+            max={160}
+            step={1}
+            format={(v) => `${Math.round(v)}`}
+            onChange={(v) => setBrush((b) => ({ ...b, sizePx: v }))}
+          />
+          <VSlider
+            label="Strength"
+            value={brush.strength}
+            min={0.05}
+            max={1}
+            step={0.01}
+            format={(v) => `${Math.round(v * 100)}%`}
+            onChange={(v) => setBrush((b) => ({ ...b, strength: v }))}
+          />
+        </div>
+        <button
+          class={`side invert ${brush.invert ? 'on' : ''}`}
+          disabled={brush.tool !== 'add' && brush.tool !== 'carve'}
+          title="Hold with your thumb while stroking: Add carves, Carve adds"
+          onPointerDown={(e) => {
+            (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+            invert(true);
+          }}
+          onPointerUp={() => invert(false)}
+          onPointerCancel={() => invert(false)}
+          onContextMenu={(e) => e.preventDefault()}
+        >
+          Hold to {brush.tool === 'carve' ? 'add' : 'carve'}
         </button>
-        <button class="side" onClick={() => act(() => clay.run('redo'))} disabled={!clay.canRedo} title="Redo (three-finger tap)">
-          Redo
+        <button
+          class={`side toggle ${project.settings.symmetry ? 'on' : ''}`}
+          aria-pressed={project.settings.symmetry}
+          onClick={() => act(() => clay.run('symmetry', { on: !project.settings.symmetry }))}
+          title="Mirror strokes across the middle (left and right)"
+        >
+          Mirror {project.settings.symmetry ? 'on' : 'off'}
         </button>
+        <div class="detail" role="group" aria-label="Detail level">
+          <span>Detail</span>
+          {DETAILS.map((d) => (
+            <button
+              key={d}
+              class={model.detail === d ? 'on' : ''}
+              aria-pressed={model.detail === d}
+              disabled={!model.mesh || !detailAllowed(d)}
+              title={detailAllowed(d) ? '' : 'Too detailed for this device'}
+              onClick={() => setDetail(d)}
+            >
+              {DETAIL_LABELS[d]}
+            </button>
+          ))}
+        </div>
+        {(penSeen || brush.stylusOnly) && (
+          <button
+            class={`side toggle ${brush.stylusOnly ? 'on' : ''}`}
+            aria-pressed={brush.stylusOnly}
+            onClick={() => setBrush((b) => ({ ...b, stylusOnly: !b.stylusOnly }))}
+            title="Fingers only move the camera; the pen sculpts. Stops palm smudges."
+          >
+            Pen only
+          </button>
+        )}
         <button class="side" onClick={() => viewport.current?.frameModel()} title="Centre the view on the model">
           Centre
-        </button>
-        <div class="spacer" />
-        <label class="budget">
-          <span>Budget</span>
-          <select
-            value={project.settings.budget}
-            onChange={(e) => act(() => clay.run('budget', { budget: (e.target as HTMLSelectElement).value }))}
-          >
-            {(Object.keys(BUDGET_TRIANGLES) as Budget[]).map((b) => (
-              <option key={b} value={b}>
-                {b[0].toUpperCase() + b.slice(1)} · {BUDGET_TRIANGLES[b].toLocaleString('en')}
-              </option>
-            ))}
-          </select>
-        </label>
-        <button class="side" onClick={openFile} disabled={busy}>Open</button>
-        <button class="side" onClick={saveFile} disabled={busy}>Save .clay</button>
-        <button class="side primary" onClick={sendToGame} disabled={busy || !clay.model.geometry}>
-          Send to game
         </button>
       </aside>
 

@@ -8,6 +8,19 @@ export interface Delta {
   old: Float32Array;
 }
 
+/** Old paint of the vertices one step painted: r, g, b, roughness, metalness, material per vertex. */
+export interface PaintDelta {
+  indices: Uint32Array;
+  old: Float32Array;
+}
+
+/** Values stored per vertex in a PaintDelta. */
+export const PAINT_STRIDE = 6;
+
+/** Unpainted clay: #b8a48c in linear RGB, fairly rough, not metal. */
+export const CLAY_LINEAR: [number, number, number] = [0.4793, 0.3712, 0.2623];
+export const CLAY_ROUGHNESS = 0.75;
+
 /**
  * The mesh being sculpted. Positions, normals and triangles live in typed
  * arrays that the 3D view shares directly, so a brush stroke only uploads
@@ -21,6 +34,12 @@ export class SculptMesh {
   readonly positions: Float32Array;
   readonly normals: Float32Array;
   readonly index: Uint32Array;
+  /** Paint: linear RGB per vertex (glTF COLOR_0). */
+  readonly colors: Float32Array;
+  /** Roughness and metalness per vertex. */
+  readonly surface: Float32Array;
+  /** Material preset per vertex, so export can give each material its own shine. */
+  readonly matIds: Uint8Array;
   readonly vertexCount: number;
   readonly triangleCount: number;
   /** Average edge length, in metres. */
@@ -40,6 +59,16 @@ export class SculptMesh {
 
   private dirtyMin = Infinity;
   private dirtyMax = -Infinity;
+  private paintDirtyMin = Infinity;
+  private paintDirtyMax = -Infinity;
+
+  // paint undo recording: slot of each touched vertex in paintOld
+  private paintRecording = false;
+  private paintStamp: Uint32Array;
+  private paintStampId = 1;
+  private paintSlot: Uint32Array;
+  private paintTouched: number[] = [];
+  private paintOld: number[] = [];
 
   // undo recording
   private recording = false;
@@ -55,6 +84,18 @@ export class SculptMesh {
     this.triangleCount = raw.index.length / 3;
     this.normals = new Float32Array(this.positions.length);
     this.stamp = new Uint32Array(this.vertexCount);
+    this.paintStamp = new Uint32Array(this.vertexCount);
+    this.paintSlot = new Uint32Array(this.vertexCount);
+    const V = this.vertexCount;
+    this.colors = raw.colors ?? new Float32Array(V * 3);
+    this.surface = raw.surface ?? new Float32Array(V * 2);
+    this.matIds = raw.matIds ?? new Uint8Array(V);
+    if (!raw.colors) {
+      for (let v = 0; v < V; v++) this.colors.set(CLAY_LINEAR, v * 3);
+    }
+    if (!raw.surface) {
+      for (let v = 0; v < V; v++) this.surface[v * 2] = CLAY_ROUGHNESS;
+    }
 
     [this.vtStart, this.vtList] = buildVertexTriangles(this.index, this.vertexCount);
     [this.vnStart, this.vnList] = buildVertexNeighbours(this.index, this.vertexCount);
@@ -67,6 +108,8 @@ export class SculptMesh {
     const nor = new THREE.BufferAttribute(this.normals, 3).setUsage(THREE.DynamicDrawUsage);
     g.setAttribute('position', pos);
     g.setAttribute('normal', nor);
+    g.setAttribute('color', new THREE.BufferAttribute(this.colors, 3).setUsage(THREE.DynamicDrawUsage));
+    g.setAttribute('surface', new THREE.BufferAttribute(this.surface, 2).setUsage(THREE.DynamicDrawUsage));
     g.setIndex(new THREE.BufferAttribute(this.index, 1));
     g.computeBoundingBox();
     g.computeBoundingSphere();
@@ -75,7 +118,7 @@ export class SculptMesh {
 
   /** Bytes held, for the undo memory budget. */
   get byteSize(): number {
-    return this.positions.byteLength * 2 + this.index.byteLength * 3 + this.vertexCount * 16;
+    return this.positions.byteLength * 2 + this.index.byteLength * 3 + this.vertexCount * 41;
   }
 
   // ---- brush support ------------------------------------------------------
@@ -100,11 +143,8 @@ export class SculptMesh {
     out[offset + 2] = sz / count;
   }
 
-  /**
-   * Nearest point on the surface to (x, y, z), using the closest vertex and
-   * its tangent plane. Exact enough to snap script paths onto the model.
-   */
-  snapToSurface(point: [number, number, number]): [number, number, number] {
+  /** The vertex closest to (x, y, z); ties go to the lower index. */
+  nearestVertex(point: ArrayLike<number>): number {
     let radius = this.edgeLength * 3;
     const diag = this.grid.extent;
     for (;;) {
@@ -116,14 +156,110 @@ export class SculptMesh {
           best = v;
         }
       });
-      if (best >= 0) {
-        const p = this.positions, n = this.normals, i = best * 3;
-        const dx = point[0] - p[i], dy = point[1] - p[i + 1], dz = point[2] - p[i + 2];
-        const along = dx * n[i] + dy * n[i + 1] + dz * n[i + 2];
-        return [point[0] - along * n[i], point[1] - along * n[i + 1], point[2] - along * n[i + 2]];
-      }
-      if (radius > diag * 4 + 1) return point;
+      if (best >= 0) return best;
+      if (radius > diag * 4 + 1) return 0;
       radius *= 2;
+    }
+  }
+
+  /**
+   * Nearest point on the surface to (x, y, z), using the closest vertex and
+   * its tangent plane. Exact enough to snap script paths onto the model.
+   */
+  snapToSurface(point: [number, number, number]): [number, number, number] {
+    const p = this.positions, n = this.normals, i = this.nearestVertex(point) * 3;
+    const dx = point[0] - p[i], dy = point[1] - p[i + 1], dz = point[2] - p[i + 2];
+    const along = dx * n[i] + dy * n[i + 1] + dz * n[i + 2];
+    return [point[0] - along * n[i], point[1] - along * n[i + 1], point[2] - along * n[i + 2]];
+  }
+
+  /** Neighbours of v are neighbourList[neighbourStart[v] .. neighbourStart[v + 1]). */
+  get neighbourStart(): Uint32Array {
+    return this.vnStart;
+  }
+
+  get neighbourList(): Uint32Array {
+    return this.vnList;
+  }
+
+  /**
+   * Cosine of the sharpest angle between the triangles on either side of the
+   * edge v-w (1 = flat). Unlike vertex normals, this sees a sharp corner even
+   * when narrow strips of triangles run along it.
+   */
+  edgeFlatness(v: number, w: number): number {
+    const idx = this.index, p = this.positions;
+    let n0x = 0, n0y = 0, n0z = 0, found = 0, flat = 1;
+    for (let t = this.vtStart[v]; t < this.vtStart[v + 1]; t++) {
+      const tri = this.vtList[t] * 3;
+      const a = idx[tri], b = idx[tri + 1], c = idx[tri + 2];
+      if (a !== w && b !== w && c !== w) continue;
+      const e1x = p[b * 3] - p[a * 3], e1y = p[b * 3 + 1] - p[a * 3 + 1], e1z = p[b * 3 + 2] - p[a * 3 + 2];
+      const e2x = p[c * 3] - p[a * 3], e2y = p[c * 3 + 1] - p[a * 3 + 1], e2z = p[c * 3 + 2] - p[a * 3 + 2];
+      let nx = e1y * e2z - e1z * e2y, ny = e1z * e2x - e1x * e2z, nz = e1x * e2y - e1y * e2x;
+      const len = Math.hypot(nx, ny, nz) || 1;
+      nx /= len; ny /= len; nz /= len;
+      if (found++ === 0) {
+        n0x = nx; n0y = ny; n0z = nz;
+      } else {
+        flat = Math.min(flat, n0x * nx + n0y * ny + n0z * nz);
+      }
+    }
+    return flat;
+  }
+
+  // ---- paint ------------------------------------------------------------------
+
+  /** Set a vertex's paint. Paint tools must call this, never write the arrays directly. */
+  setPaint(v: number, r: number, g: number, b: number, roughness: number, metalness: number, mat: number): void {
+    const c = this.colors, s = this.surface, i = v * 3;
+    if (this.paintRecording && this.paintStamp[v] !== this.paintStampId) {
+      this.paintStamp[v] = this.paintStampId;
+      this.paintSlot[v] = this.paintTouched.length;
+      this.paintTouched.push(v);
+      this.paintOld.push(c[i], c[i + 1], c[i + 2], s[v * 2], s[v * 2 + 1], this.matIds[v]);
+    }
+    c[i] = r; c[i + 1] = g; c[i + 2] = b;
+    s[v * 2] = roughness;
+    s[v * 2 + 1] = metalness;
+    this.matIds[v] = mat;
+    if (v < this.paintDirtyMin) this.paintDirtyMin = v;
+    if (v > this.paintDirtyMax) this.paintDirtyMax = v;
+  }
+
+  /** A vertex's paint as it was when recording began: [r, g, b, roughness, metalness, material]. */
+  paintAtStart(v: number, out: number[]): number[] {
+    if (this.paintRecording && this.paintStamp[v] === this.paintStampId) {
+      const o = this.paintSlot[v] * PAINT_STRIDE;
+      for (let k = 0; k < PAINT_STRIDE; k++) out[k] = this.paintOld[o + k];
+    } else {
+      const i = v * 3;
+      out[0] = this.colors[i]; out[1] = this.colors[i + 1]; out[2] = this.colors[i + 2];
+      out[3] = this.surface[v * 2]; out[4] = this.surface[v * 2 + 1]; out[5] = this.matIds[v];
+    }
+    return out;
+  }
+
+  beginPaintRecord(): void {
+    this.paintRecording = true;
+    this.paintStampId = this.paintStampId >= 0xfffffff0 ? (this.paintStamp.fill(0), 1) : this.paintStampId + 1;
+    this.paintTouched = [];
+    this.paintOld = [];
+  }
+
+  endPaintRecord(): PaintDelta {
+    this.paintRecording = false;
+    const delta = { indices: Uint32Array.from(this.paintTouched), old: Float32Array.from(this.paintOld) };
+    this.paintTouched = [];
+    this.paintOld = [];
+    return delta;
+  }
+
+  revertPaint(delta: PaintDelta): void {
+    const { indices, old } = delta;
+    for (let k = 0; k < indices.length; k++) {
+      const o = k * PAINT_STRIDE;
+      this.setPaint(indices[k], old[o], old[o + 1], old[o + 2], old[o + 3], old[o + 4], old[o + 5]);
     }
   }
 
@@ -230,7 +366,8 @@ export class SculptMesh {
 
   /** Mark the changed range of the shared arrays for upload; returns true if anything changed. */
   flushToGpu(): boolean {
-    if (this.dirtyMin > this.dirtyMax) return false;
+    const painted = this.flushPaint();
+    if (this.dirtyMin > this.dirtyMax) return painted;
     const pos = this.geometry.getAttribute('position') as THREE.BufferAttribute;
     const nor = this.geometry.getAttribute('normal') as THREE.BufferAttribute;
     const start = this.dirtyMin * 3;
@@ -245,10 +382,26 @@ export class SculptMesh {
     return true;
   }
 
+  private flushPaint(): boolean {
+    if (this.paintDirtyMin > this.paintDirtyMax) return false;
+    const count = this.paintDirtyMax - this.paintDirtyMin + 1;
+    for (const [name, size] of [['color', 3], ['surface', 2]] as const) {
+      const attr = this.geometry.getAttribute(name) as THREE.BufferAttribute;
+      attr.clearUpdateRanges();
+      attr.addUpdateRange(this.paintDirtyMin * size, count * size);
+      attr.needsUpdate = true;
+    }
+    this.paintDirtyMin = Infinity;
+    this.paintDirtyMax = -Infinity;
+    return true;
+  }
+
   /** Mark every vertex for upload (after undo of many changes, or a new mesh). */
   markAllDirty(): void {
     this.dirtyMin = 0;
     this.dirtyMax = this.vertexCount - 1;
+    this.paintDirtyMin = 0;
+    this.paintDirtyMax = this.vertexCount - 1;
   }
 
   bounds(): THREE.Box3 {
@@ -261,13 +414,20 @@ export class SculptMesh {
 
   // ---- detail -------------------------------------------------------------------
 
-  /** Split every triangle into four. The shape stays exactly as it is. */
+  /** Split every triangle into four. The shape and the paint stay exactly as they are. */
   subdivide(): RawMesh {
     const V = this.vertexCount;
     const oldIndex = this.index;
     const edgeMid = new Map<number, number>();
-    const positions = new Float32Array((V + (this.vnList.length >> 1)) * 3);
+    const maxV = V + (this.vnList.length >> 1);
+    const positions = new Float32Array(maxV * 3);
+    const colors = new Float32Array(maxV * 3);
+    const surface = new Float32Array(maxV * 2);
+    const matIds = new Uint8Array(maxV);
     positions.set(this.positions);
+    colors.set(this.colors);
+    surface.set(this.surface);
+    matIds.set(this.matIds);
     let next = V;
     const mid = (a: number, b: number): number => {
       const lo = a < b ? a : b, hi = a < b ? b : a;
@@ -280,6 +440,13 @@ export class SculptMesh {
         positions[m * 3] = (p[lo * 3] + p[hi * 3]) / 2;
         positions[m * 3 + 1] = (p[lo * 3 + 1] + p[hi * 3 + 1]) / 2;
         positions[m * 3 + 2] = (p[lo * 3 + 2] + p[hi * 3 + 2]) / 2;
+        const c = this.colors, s = this.surface;
+        colors[m * 3] = (c[lo * 3] + c[hi * 3]) / 2;
+        colors[m * 3 + 1] = (c[lo * 3 + 1] + c[hi * 3 + 1]) / 2;
+        colors[m * 3 + 2] = (c[lo * 3 + 2] + c[hi * 3 + 2]) / 2;
+        surface[m * 2] = (s[lo * 2] + s[hi * 2]) / 2;
+        surface[m * 2 + 1] = (s[lo * 2 + 1] + s[hi * 2 + 1]) / 2;
+        matIds[m] = this.matIds[lo];
       }
       return m;
     };
@@ -291,11 +458,23 @@ export class SculptMesh {
       index.set([a, ab, ca, ab, b, bc, ca, bc, c, ab, bc, ca], o);
       o += 12;
     }
-    return { positions: positions.slice(0, next * 3), index };
+    return {
+      positions: positions.slice(0, next * 3),
+      index,
+      colors: colors.slice(0, next * 3),
+      surface: surface.slice(0, next * 2),
+      matIds: matIds.slice(0, next),
+    };
   }
 
   copyRaw(): RawMesh {
-    return { positions: this.positions.slice(), index: this.index.slice() };
+    return {
+      positions: this.positions.slice(),
+      index: this.index.slice(),
+      colors: this.colors.slice(),
+      surface: this.surface.slice(),
+      matIds: this.matIds.slice(),
+    };
   }
 
   dispose(): void {

@@ -13,6 +13,12 @@ import type { ShapeName, Vec3 } from '../types';
 export interface RawMesh {
   positions: Float32Array;
   index: Uint32Array;
+  /** Paint, if any: linear RGB per vertex. */
+  colors?: Float32Array;
+  /** Roughness and metalness per vertex. */
+  surface?: Float32Array;
+  /** Material preset id per vertex (see paint.ts). */
+  matIds?: Uint8Array;
 }
 
 /** About this many triangles at the Low detail level. */

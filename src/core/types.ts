@@ -30,7 +30,12 @@ export interface ClayProject {
   name: string;
   created: string;
   modified: string;
-  settings: { budget: Budget; symmetry: boolean };
+  settings: {
+    budget: Budget;
+    symmetry: boolean;
+    /** Edits to the material presets' recipes (only the fields that were changed). */
+    recipes?: Record<string, Record<string, unknown>>;
+  };
   steps: Step[];
   checkpoints: Checkpoint[];
 }

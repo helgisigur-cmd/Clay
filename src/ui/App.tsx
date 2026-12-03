@@ -3,15 +3,17 @@ import type { Clay } from '../core/clay';
 import { TOOL_LABELS, describe } from '../core/clay';
 import type { GlbFile } from '../core/exportGlb';
 import { TOOLS, type Tool } from '../core/mesh/brushes';
+import { PRESET_LABELS, isHexColor, isPresetName } from '../core/mesh/paint';
 import { DETAILS, type Detail } from '../core/model';
 import { FILE_EXTENSION } from '../core/project';
 import { SHAPES, SHAPE_NAMES } from '../core/shapes';
 import { saveAutosave } from '../core/storage';
 import { BUDGET_TRIANGLES, type Budget } from '../core/types';
-import { Viewport, type BrushSettings } from '../view/Viewport';
+import { DEFAULT_BRUSH, PAINT_TOOL_IDS, Viewport, type BrushSettings, type PaintToolId } from '../view/Viewport';
 import { deliverFile, pickTextFile } from './files';
 import { HistoryBar } from './HistoryBar';
-import { ShapeIcon, ToolIcon } from './icons';
+import { PaintToolIcon, ShapeIcon, ToolIcon } from './icons';
+import { GodotTips, Palette, RecipePanel, WearPanel } from './PaintPanels';
 import { ScriptPanel } from './ScriptPanel';
 import { VSlider } from './VSlider';
 
@@ -19,9 +21,19 @@ type SaveState = 'saved' | 'saving' | 'failed';
 
 const WORKSPACES = [
   { id: 'sculpt', label: 'Sculpt', note: '' },
-  { id: 'paint', label: 'Paint', note: 'Paint arrives in phase 2.' },
+  { id: 'paint', label: 'Paint', note: '' },
   { id: 'bones', label: 'Bones', note: 'Bones arrive in phase 3.' },
 ] as const;
+
+const PAINT_TOOL_LABELS: Record<PaintToolId, string> = { brush: 'Brush', fill: 'Fill', pick: 'Pick colour', soften: 'Soften' };
+const PAINT_TOOL_HINTS: Record<PaintToolId, string> = {
+  brush: 'Paints where you stroke',
+  fill: 'Tap a part to colour all of it, up to its sharp edges',
+  pick: 'Tap the model to pick up a colour',
+  soften: 'Blurs hard colour edges',
+};
+
+type PanelId = 'script' | 'wear' | 'recipe' | 'godot';
 
 const DETAIL_LABELS: Record<Detail, string> = { low: 'Low', medium: 'Med', high: 'High' };
 
@@ -37,14 +49,20 @@ const TOOL_HINTS: Record<Tool, string> = {
 const BRUSH_KEY = 'clay.brush';
 
 function loadBrush(): BrushSettings {
-  const fallback: BrushSettings = { tool: 'add', sizePx: 40, strength: 0.5, invert: false, stylusOnly: false };
+  const fallback = DEFAULT_BRUSH;
   try {
     const saved = JSON.parse(localStorage.getItem(BRUSH_KEY) ?? '{}');
+    const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
     return {
       ...fallback,
+      mode: saved.mode === 'paint' ? 'paint' : 'sculpt',
       tool: TOOLS.includes(saved.tool) ? saved.tool : fallback.tool,
-      sizePx: typeof saved.sizePx === 'number' ? saved.sizePx : fallback.sizePx,
-      strength: typeof saved.strength === 'number' ? saved.strength : fallback.strength,
+      paintTool: PAINT_TOOL_IDS.includes(saved.paintTool) ? saved.paintTool : fallback.paintTool,
+      paint: isPresetName(saved.paint) || isHexColor(saved.paint) ? saved.paint : fallback.paint,
+      paintStrength: num(saved.paintStrength, fallback.paintStrength),
+      hardness: num(saved.hardness, fallback.hardness),
+      sizePx: num(saved.sizePx, fallback.sizePx),
+      strength: num(saved.strength, fallback.strength),
       stylusOnly: saved.stylusOnly === true,
     };
   } catch {
@@ -72,7 +90,10 @@ export function App({ clay }: { clay: Clay }) {
   const [penSeen, setPenSeen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [shapesOpen, setShapesOpen] = useState(false);
-  const [scriptOpen, setScriptOpen] = useState(false);
+  const [panel, setPanel] = useState<PanelId | null>(null);
+  const togglePanel = (id: PanelId) => setPanel((p) => (p === id ? null : id));
+  const [customColor, setCustomColor] = useState(() => (isHexColor(brush.paint) ? brush.paint : '#b5643c'));
+  const painting = brush.mode === 'paint';
 
   const showToast = (text: string, error = false) => setToast({ text, error });
 
@@ -81,6 +102,12 @@ export function App({ clay }: { clay: Clay }) {
     const v = new Viewport(viewHost.current!, clay);
     v.brush = brushRef.current;
     v.onPenSeen = () => setPenSeen(true);
+    v.onError = (message) => showToast(message, true);
+    v.onPick = ({ color, material }) => {
+      setCustomColor(color);
+      setBrush((b) => ({ ...b, paint: color, paintTool: 'brush' }));
+      showToast(`Picked ${color}${material !== 'clay' ? ` (from ${PRESET_LABELS[material as keyof typeof PRESET_LABELS] ?? material})` : ''}. Brush is ready.`);
+    };
     viewport.current = v;
     return () => v.dispose();
   }, [clay]);
@@ -137,7 +164,10 @@ export function App({ clay }: { clay: Clay }) {
         e.preventDefault();
         act(() => clay.run(e.shiftKey ? 'redo' : 'undo'));
       } else if (!e.ctrlKey && !e.metaKey && /^[1-6]$/.test(e.key)) {
-        setBrush((b) => ({ ...b, tool: TOOLS[Number(e.key) - 1] }));
+        const n = Number(e.key) - 1;
+        setBrush((b) => (b.mode === 'paint'
+          ? (n < PAINT_TOOL_IDS.length ? { ...b, paintTool: PAINT_TOOL_IDS[n] } : b)
+          : { ...b, tool: TOOLS[n] }));
       } else if (e.key === '[' || e.key === ']') {
         setBrush((b) => ({ ...b, sizePx: Math.min(160, Math.max(8, b.sizePx + (e.key === ']' ? 6 : -6))) }));
       }
@@ -221,6 +251,13 @@ export function App({ clay }: { clay: Clay }) {
 
   const invert = (on: boolean) => setBrush((b) => (b.invert === on ? b : { ...b, invert: on }));
 
+  const choosePaint = (paint: string) => {
+    if (isHexColor(paint)) setCustomColor(paint);
+    setBrush((b) => ({ ...b, paint, paintTool: b.paintTool === 'pick' ? 'brush' : b.paintTool }));
+    if (panel === 'recipe' && !isPresetName(paint)) setPanel(null);
+  };
+  const paintName = isPresetName(brush.paint) ? PRESET_LABELS[brush.paint].toLowerCase() : brush.paint;
+
   return (
     <div class="app">
       <header class="topbar">
@@ -229,10 +266,16 @@ export function App({ clay }: { clay: Clay }) {
           {WORKSPACES.map((w) => (
             <button
               key={w.id}
-              class={`tab ${w.id === 'sculpt' ? 'active' : ''}`}
-              aria-pressed={w.id === 'sculpt'}
-              aria-disabled={w.id !== 'sculpt' || undefined}
-              onClick={() => w.note && showToast(w.note)}
+              class={`tab ${w.id === brush.mode ? 'active' : ''}`}
+              aria-pressed={w.id === brush.mode}
+              aria-disabled={w.id === 'bones' || undefined}
+              onClick={() => {
+                if (w.id === 'bones') showToast(w.note);
+                else {
+                  setBrush((b) => ({ ...b, mode: w.id }));
+                  if (w.id === 'sculpt' && (panel === 'wear' || panel === 'recipe')) setPanel(null);
+                }
+              }}
             >
               {w.label}
             </button>
@@ -241,7 +284,7 @@ export function App({ clay }: { clay: Clay }) {
         <div class="top-actions">
           <button onClick={() => act(() => clay.run('undo'))} disabled={!clay.canUndo} title="Undo (two-finger tap)">Undo</button>
           <button onClick={() => act(() => clay.run('redo'))} disabled={!clay.canRedo} title="Redo (three-finger tap)">Redo</button>
-          <button class={scriptOpen ? 'on' : ''} onClick={() => setScriptOpen((o) => !o)} aria-pressed={scriptOpen}>Script</button>
+          <button class={panel === 'script' ? 'on' : ''} onClick={() => togglePanel('script')} aria-pressed={panel === 'script'}>Script</button>
           <div class="menu-wrap">
             <button onClick={() => setMenuOpen((o) => !o)} aria-expanded={menuOpen}>File</button>
             {menuOpen && (
@@ -278,6 +321,7 @@ export function App({ clay }: { clay: Clay }) {
                 </label>
                 <button role="menuitem" onClick={openFile} disabled={busy}>Open .clay…</button>
                 <button role="menuitem" onClick={saveFile} disabled={busy}>Save .clay</button>
+                <button role="menuitem" onClick={() => { setMenuOpen(false); setPanel('godot'); }}>Godot tips…</button>
               </div>
             )}
           </div>
@@ -291,7 +335,7 @@ export function App({ clay }: { clay: Clay }) {
         </button>
       </header>
 
-      <aside class="toolbar" aria-label="Sculpt tools">
+      <aside class="toolbar" aria-label={painting ? 'Paint tools' : 'Sculpt tools'}>
         <button
           class={`tool new-shape ${shapesOpen ? 'active' : ''}`}
           aria-expanded={shapesOpen}
@@ -307,7 +351,19 @@ export function App({ clay }: { clay: Clay }) {
           <span>New shape</span>
         </button>
         <div class="toolbar-divider" />
-        {TOOLS.map((t, i) => (
+        {painting && PAINT_TOOL_IDS.map((t, i) => (
+          <button
+            key={t}
+            class={`tool ${brush.paintTool === t ? 'active' : ''}`}
+            aria-pressed={brush.paintTool === t}
+            onClick={() => setBrush((b) => ({ ...b, paintTool: t }))}
+            title={`${PAINT_TOOL_LABELS[t]}: ${PAINT_TOOL_HINTS[t]} (${i + 1})`}
+          >
+            <PaintToolIcon tool={t} />
+            <span>{PAINT_TOOL_LABELS[t]}</span>
+          </button>
+        ))}
+        {!painting && TOOLS.map((t, i) => (
           <button
             key={t}
             class={`tool ${brush.tool === t ? 'active' : ''}`}
@@ -322,7 +378,7 @@ export function App({ clay }: { clay: Clay }) {
       </aside>
 
       <main
-        class="viewport"
+        class={`viewport ${painting ? 'painting' : ''}`}
         ref={viewHost}
         onPointerDown={(e) => {
           if (menuOpen) setMenuOpen(false);
@@ -361,10 +417,89 @@ export function App({ clay }: { clay: Clay }) {
             : 'No model'}
         </div>
         <HistoryBar clay={clay} onError={(m) => showToast(m, true)} />
-        {scriptOpen && <ScriptPanel clay={clay} onClose={() => setScriptOpen(false)} onToast={showToast} />}
+        {painting && model.mesh && <Palette clay={clay} paint={brush.paint} customColor={customColor} onPaint={choosePaint} />}
+        {panel === 'script' && <ScriptPanel clay={clay} onClose={() => setPanel(null)} onToast={showToast} />}
+        {panel === 'wear' && <WearPanel clay={clay} act={act} onClose={() => setPanel(null)} />}
+        {panel === 'recipe' && isPresetName(brush.paint) && (
+          <RecipePanel clay={clay} preset={brush.paint} act={act} onClose={() => setPanel(null)} />
+        )}
+        {panel === 'godot' && <GodotTips onClose={() => setPanel(null)} />}
       </main>
 
       <aside class="sidebar" aria-label="Brush">
+        {painting ? (
+          <>
+            <div class="sliders">
+              <VSlider
+                label="Size"
+                value={brush.sizePx}
+                min={8}
+                max={160}
+                step={1}
+                format={(v) => `${Math.round(v)}`}
+                onChange={(v) => setBrush((b) => ({ ...b, sizePx: v }))}
+              />
+              <VSlider
+                label="Opacity"
+                value={brush.paintStrength}
+                min={0.05}
+                max={1}
+                step={0.01}
+                format={(v) => `${Math.round(v * 100)}%`}
+                onChange={(v) => setBrush((b) => ({ ...b, paintStrength: v }))}
+              />
+            </div>
+            <button
+              class={`side toggle ${brush.hardness >= 0.6 ? 'on' : ''}`}
+              aria-pressed={brush.hardness >= 0.6}
+              onClick={() => setBrush((b) => ({ ...b, hardness: b.hardness >= 0.6 ? 0.3 : 0.9 }))}
+              title="Soft edges blend in; hard edges give crisp lines"
+            >
+              {brush.hardness >= 0.6 ? 'Hard edge' : 'Soft edge'}
+            </button>
+            <button
+              class="side"
+              disabled={!model.mesh}
+              onClick={() => act(() => clay.run('paint.all', { color: brush.paint }), `Whole model painted ${paintName}.`)}
+              title="Paint the whole model with the chosen material or colour"
+            >
+              Whole model
+            </button>
+            <button
+              class={`side ${panel === 'recipe' ? 'on' : ''}`}
+              disabled={!isPresetName(brush.paint)}
+              onClick={() => togglePanel('recipe')}
+              title="Change this material's colours and shine"
+            >
+              Edit material
+            </button>
+            <button class={`side ${panel === 'wear' ? 'on' : ''}`} disabled={!model.mesh} onClick={() => togglePanel('wear')} title="Dirt, worn edges and grime in one tap">
+              Wear…
+            </button>
+            <button
+              class={`side toggle ${project.settings.symmetry ? 'on' : ''}`}
+              aria-pressed={project.settings.symmetry}
+              onClick={() => act(() => clay.run('symmetry', { on: !project.settings.symmetry }))}
+              title="Mirror paint across the middle (left and right)"
+            >
+              Mirror {project.settings.symmetry ? 'on' : 'off'}
+            </button>
+            {(penSeen || brush.stylusOnly) && (
+              <button
+                class={`side toggle ${brush.stylusOnly ? 'on' : ''}`}
+                aria-pressed={brush.stylusOnly}
+                onClick={() => setBrush((b) => ({ ...b, stylusOnly: !b.stylusOnly }))}
+                title="Fingers only move the camera; the pen paints. Stops palm smudges."
+              >
+                Pen only
+              </button>
+            )}
+            <button class="side" onClick={() => viewport.current?.frameModel()} title="Centre the view on the model">
+              Centre
+            </button>
+          </>
+        ) : (
+        <>
         <div class="sliders">
           <VSlider
             label="Size"
@@ -435,6 +570,8 @@ export function App({ clay }: { clay: Clay }) {
         <button class="side" onClick={() => viewport.current?.frameModel()} title="Centre the view on the model">
           Centre
         </button>
+        </>
+        )}
       </aside>
 
       {toast && (

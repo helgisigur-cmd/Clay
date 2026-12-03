@@ -1,3 +1,4 @@
+import type { PresetName } from './mesh/paint';
 import type { ShapeName, Vec3 } from './types';
 
 /**
@@ -9,16 +10,16 @@ export interface ShapeDef {
   label: string;
   /** Default width (X), height (Y), depth (Z) in metres. */
   defaultSize: Vec3;
-  /** Base colour until the Paint workspace arrives. */
-  color: string;
+  /** The material a new shape starts painted with. */
+  material: PresetName;
 }
 
 export const SHAPES: Record<ShapeName, ShapeDef> = {
-  crate: { label: 'Crate', defaultSize: [0.8, 0.5, 0.5], color: '#9a6b3f' },
-  cube: { label: 'Cube', defaultSize: [0.5, 0.5, 0.5], color: '#b8a48c' },
-  sphere: { label: 'Sphere', defaultSize: [0.5, 0.5, 0.5], color: '#b8a48c' },
-  cylinder: { label: 'Cylinder', defaultSize: [0.4, 0.8, 0.4], color: '#b8a48c' },
-  plank: { label: 'Plank', defaultSize: [1.2, 0.04, 0.2], color: '#a87a4c' },
+  crate: { label: 'Crate', defaultSize: [0.8, 0.5, 0.5], material: 'wood' },
+  cube: { label: 'Cube', defaultSize: [0.5, 0.5, 0.5], material: 'clay' },
+  sphere: { label: 'Sphere', defaultSize: [0.5, 0.5, 0.5], material: 'clay' },
+  cylinder: { label: 'Cylinder', defaultSize: [0.4, 0.8, 0.4], material: 'clay' },
+  plank: { label: 'Plank', defaultSize: [1.2, 0.04, 0.2], material: 'wood' },
 };
 
 export const SHAPE_NAMES = Object.keys(SHAPES) as ShapeName[];

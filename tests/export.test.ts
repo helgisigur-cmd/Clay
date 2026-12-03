@@ -37,7 +37,7 @@ describe('export to .glb', () => {
     const gltf = readGlbJson(file.data);
     expect(gltf.meshes).toHaveLength(1);
     expect(gltf.nodes[0].name).toBe('earth_crate');
-    expect(gltf.materials[0].name).toBe('earth_crate_material');
+    expect(gltf.materials[0].name).toBe('earth_crate_wood');
     const pos = gltf.accessors[gltf.meshes[0].primitives[0].attributes.POSITION];
     expect(pos.min[1]).toBeCloseTo(0);
     expect(pos.max[1]).toBeCloseTo(0.5);

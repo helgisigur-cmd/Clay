@@ -1,10 +1,23 @@
 import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type { Clay } from '../core/clay';
 import type { Tool } from '../core/mesh/brushes';
 import { TouchCamera } from './TouchCamera';
 
+/** Paint tools in the interface: brush and soften are strokes; fill and pick are taps. */
+export type PaintToolId = 'brush' | 'fill' | 'pick' | 'soften';
+export const PAINT_TOOL_IDS: PaintToolId[] = ['brush', 'fill', 'pick', 'soften'];
+
 export interface BrushSettings {
+  mode: 'sculpt' | 'paint';
   tool: Tool;
+  paintTool: PaintToolId;
+  /** "#rrggbb" or a preset name. */
+  paint: string;
+  /** Paint opacity 0..1 (sculpt uses `strength`). */
+  paintStrength: number;
+  /** 0 soft edge .. 1 hard edge. */
+  hardness: number;
   /** Brush radius on screen, in CSS pixels. */
   sizePx: number;
   /** 0..1 */
@@ -27,9 +40,13 @@ const PICK_REFRESH_MS = 40;
  */
 export class Viewport {
   readonly renderer: THREE.WebGLRenderer;
-  brush: BrushSettings = { tool: 'add', sizePx: 40, strength: 0.5, invert: false, stylusOnly: false };
+  brush: BrushSettings = { ...DEFAULT_BRUSH };
   /** Called when a pen is first seen, so the interface can offer stylus-only mode. */
   onPenSeen: (() => void) | null = null;
+  /** The eyedropper picked this colour (and material) off the model. */
+  onPick: ((pick: { color: string; material: string }) => void) | null = null;
+  /** A tap tool failed; the message is for the person. */
+  onError: ((message: string) => void) | null = null;
 
   private scene = new THREE.Scene();
   private camera = new THREE.PerspectiveCamera(40, 1, 0.01, 100);
@@ -47,6 +64,8 @@ export class Viewport {
     tool: Tool;
     grabPlane: THREE.Plane | null;
   } | null = null;
+  /** A fill or eyedropper tap waiting for the finger to lift (a second finger cancels it). */
+  private tap: { tool: 'fill' | 'pick'; point: THREE.Vector3; started: number } | null = null;
 
   constructor(private container: HTMLElement, private clay: Clay) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
@@ -56,7 +75,14 @@ export class Viewport {
     container.appendChild(this.renderer.domElement);
 
     this.scene.background = new THREE.Color('#2b2a33');
-    this.scene.add(new THREE.HemisphereLight('#f4efe6', '#3a3440', 1.5));
+    // Soft reflections of a room, so wet and metal surfaces visibly shine.
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    const room = new RoomEnvironment();
+    this.scene.environment = pmrem.fromScene(room, 0.04).texture;
+    this.scene.environmentIntensity = 0.45;
+    room.dispose();
+    pmrem.dispose();
+    this.scene.add(new THREE.HemisphereLight('#f4efe6', '#3a3440', 1.1));
     const key = new THREE.DirectionalLight('#ffffff', 2.2);
     key.position.set(2, 4, 3);
     this.scene.add(key);
@@ -69,7 +95,7 @@ export class Viewport {
 
     this.mesh = new THREE.Mesh(
       new THREE.BufferGeometry(),
-      new THREE.MeshStandardMaterial({ color: '#b8a48c', roughness: 0.75, metalness: 0 }),
+      paintedMaterial(),
     );
     // Sculpting moves the surface past its original bounds.
     this.mesh.frustumCulled = false;
@@ -132,6 +158,29 @@ export class Viewport {
     const hit = this.pick(e, 0);
     if (!hit) return false;
 
+    if (this.brush.mode === 'paint') {
+      const b = this.brush;
+      if (b.paintTool === 'fill' || b.paintTool === 'pick') {
+        this.tap = { tool: b.paintTool, point: hit.point.clone(), started: performance.now() };
+        this.showCursor(hit, this.worldRadius(hit.point) * 0.35);
+        this.requestFrame();
+        return true;
+      }
+      const radius = this.worldRadius(hit.point);
+      this.stroke = { started: performance.now(), radius, tool: 'smooth', grabPlane: null };
+      try {
+        this.clay.beginPaintStroke(b.paintTool, radius, b.paintStrength, b.hardness, b.paint);
+      } catch (err) {
+        this.stroke = null;
+        this.onError?.(err instanceof Error ? err.message : String(err));
+        return false;
+      }
+      this.clay.strokePoint([hit.point.x, hit.point.y, hit.point.z, pressureOf(e)]);
+      this.showCursor(hit, radius);
+      this.afterDab();
+      return true;
+    }
+
     let tool = this.brush.tool;
     if (this.brush.invert && (tool === 'add' || tool === 'carve')) tool = tool === 'add' ? 'carve' : 'add';
     const radius = this.worldRadius(hit.point);
@@ -147,6 +196,7 @@ export class Viewport {
   }
 
   private strokeMove(e: PointerEvent): void {
+    if (this.tap) return;
     const s = this.stroke;
     if (!s) return;
     const events = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : [];
@@ -168,6 +218,14 @@ export class Viewport {
   }
 
   private strokeEnd(): void {
+    if (this.tap) {
+      const tap = this.tap;
+      this.tap = null;
+      this.cursor.visible = false;
+      this.runTap(tap.tool, tap.point);
+      this.requestFrame();
+      return;
+    }
     if (!this.stroke) return;
     this.stroke = null;
     this.cursor.visible = false;
@@ -175,7 +233,24 @@ export class Viewport {
     this.afterDab();
   }
 
+  private runTap(tool: 'fill' | 'pick', point: THREE.Vector3): void {
+    const at = [point.x, point.y, point.z];
+    try {
+      if (tool === 'fill') this.clay.run('paint.fill', { at, color: this.brush.paint });
+      else this.onPick?.(this.clay.run('paint.pick', { at }) as { color: string; material: string });
+    } catch (err) {
+      this.onError?.(err instanceof Error ? err.message : String(err));
+    }
+  }
+
   private strokeInterrupt(): void {
+    if (this.tap) {
+      // A second finger: it was a camera gesture, not a tap.
+      this.tap = null;
+      this.cursor.visible = false;
+      this.requestFrame();
+      return;
+    }
     if (!this.stroke) return;
     const quick = performance.now() - this.stroke.started < GESTURE_GRACE_MS;
     this.stroke = null;
@@ -186,8 +261,8 @@ export class Viewport {
   }
 
   private hover(e: PointerEvent | null): void {
-    if (!e || this.stroke) {
-      if (!this.stroke && this.cursor.visible) {
+    if (!e || this.stroke || this.tap) {
+      if (!this.stroke && !this.tap && this.cursor.visible) {
         this.cursor.visible = false;
         this.requestFrame();
       }
@@ -195,7 +270,8 @@ export class Viewport {
     }
     if (e.pointerType === 'pen') this.notePen();
     const hit = this.pick(e, 120);
-    if (hit) this.showCursor(hit, this.worldRadius(hit.point));
+    const tapTool = this.brush.mode === 'paint' && (this.brush.paintTool === 'fill' || this.brush.paintTool === 'pick');
+    if (hit) this.showCursor(hit, this.worldRadius(hit.point) * (tapTool ? 0.35 : 1));
     else this.cursor.visible = false;
     this.requestFrame();
   }
@@ -244,10 +320,9 @@ export class Viewport {
   // ---- drawing ------------------------------------------------------------------
 
   private showModel(reframe: boolean): void {
-    const { geometry, color } = this.clay.model;
+    const { geometry } = this.clay.model;
     if (this.mesh.geometry !== geometry) this.mesh.geometry = geometry ?? new THREE.BufferGeometry();
     this.mesh.visible = !!geometry;
-    this.mesh.material.color.set(color);
     if (reframe) this.frameModel();
     this.requestFrame();
   }
@@ -270,6 +345,39 @@ export class Viewport {
       this.renderer.render(this.scene, this.camera);
     });
   }
+}
+
+export const DEFAULT_BRUSH: BrushSettings = {
+  mode: 'sculpt',
+  tool: 'add',
+  paintTool: 'brush',
+  paint: 'wet_wood',
+  paintStrength: 1,
+  hardness: 0.3,
+  sizePx: 40,
+  strength: 0.5,
+  invert: false,
+  stylusOnly: false,
+};
+
+/**
+ * Standard material that takes colour from the vertex colours, and roughness
+ * and metalness from the per-vertex `surface` attribute, so each painted
+ * material shines the way it will in the game.
+ */
+function paintedMaterial(): THREE.MeshStandardMaterial {
+  const material = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 1, metalness: 0 });
+  material.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute vec2 surface;\nvarying vec2 vSurface;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\n\tvSurface = surface;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec2 vSurface;')
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = vSurface.x;')
+      .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = vSurface.y;');
+  };
+  material.customProgramCacheKey = () => 'clay-painted';
+  return material;
 }
 
 function pressureOf(e: PointerEvent): number {

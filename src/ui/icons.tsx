@@ -1,4 +1,5 @@
 import type { Tool } from '../core/mesh/brushes';
+import type { PaintToolId } from '../view/Viewport';
 import type { ShapeName } from '../core/types';
 
 /** Simple line icons for the starting shapes. */
@@ -80,6 +81,43 @@ export function ToolIcon({ tool }: { tool: Tool }) {
           <>
             <path d="M3 9c4 0 7 2 9 8 2-6 5-8 9-8" />
             <path d="M6 4l3 3M18 4l-3 3" />
+          </>
+        )}
+      </g>
+    </svg>
+  );
+}
+
+/** Line icons for the paint tools. */
+export function PaintToolIcon({ tool }: { tool: PaintToolId }) {
+  const common = { fill: 'none', stroke: 'currentColor', 'stroke-width': 1.7, 'stroke-linecap': 'round' as const, 'stroke-linejoin': 'round' as const };
+  return (
+    <svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true">
+      <g {...common}>
+        {tool === 'brush' && (
+          <>
+            <path d="M14.5 4.5l5 5-7.5 7.5-5-5z" />
+            <path d="M7 12c-2.5 0-4 1.8-4 4.2 0 1.6-.6 2.6-1 3.3 3.6.4 8.2-.3 8.9-3.6" />
+          </>
+        )}
+        {tool === 'fill' && (
+          <>
+            <path d="M5 11l6.5-6.5 7 7L12 18a2 2 0 0 1-2.8 0L5 13.8a2 2 0 0 1 0-2.8z" />
+            <path d="M5 11.5h13.2M8.5 2.5l3 2" />
+            <path d="M20 15.5s1.8 2.2 1.8 3.4a1.8 1.8 0 0 1-3.6 0c0-1.2 1.8-3.4 1.8-3.4z" />
+          </>
+        )}
+        {tool === 'pick' && (
+          <>
+            <path d="M14 6l4 4M16.5 3.5a2.1 2.1 0 0 1 3 3L17.5 8.5l-2-2z" />
+            <path d="M15 9l-8.5 8.5L4 20l2.5-2.5" />
+            <path d="M15 9L7 17" />
+          </>
+        )}
+        {tool === 'soften' && (
+          <>
+            <circle cx="9" cy="12" r="5.5" />
+            <circle cx="15" cy="12" r="5.5" stroke-dasharray="1.5 2.2" />
           </>
         )}
       </g>

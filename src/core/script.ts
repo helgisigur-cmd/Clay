@@ -280,6 +280,7 @@ export function guideForClaude(clay: Clay): string {
     'One command per line, like: sculpt("carve", path=[[0.1, 0.2, 0.15], [0.05, 0.25, 0.17]], radius=0.008, strength=0.7)',
     'Paths are lists of [x, y, z] points on or near the surface; Clay snaps them onto it and brushes evenly along them.',
     'Use probe() to find the surface before carving if you are unsure where it is. Every command can be undone.',
+    'Paint: colours are "#rrggbb"; presets set colour and shine together. Paint the base first (paint.preset("all", ...) or paint.fill), then paint.wear effects last.',
     '',
     'Commands:',
     ...cmds.map((c) => `- ${c.usage}\n  ${c.summary}`),

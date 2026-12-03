@@ -1,6 +1,10 @@
 import * as THREE from 'three';
 import { exportGlb } from './exportGlb';
 import { TOOLS, isTool, quantize, type PathPoint, type Stroke, type Tool } from './mesh/brushes';
+import {
+  PRESETS, PRESET_LABELS, PRESET_NAMES, WEAR_EFFECTS, WEAR_LABELS, cleanRecipe, isHexColor, isPresetName, isWearEffect,
+  pickPaint, presetName, type PaintStroke, type PaintTarget, type PaintTool, type PresetName, type Recipe,
+} from './mesh/paint';
 import { DETAILS, Engine, StepError, type Detail, type Model, type UndoRecord } from './model';
 import { FILE_EXTENSION, isRecord, newProject, parseProject, serializeProject, slugify } from './project';
 import { SHAPES, SHAPE_NAMES, isShapeName } from './shapes';
@@ -43,7 +47,7 @@ export class Clay {
   private records: (UndoRecord | null)[] = [];
   private redoStack: Step[] = [];
   private listeners = new Set<Listener>();
-  private live: { stroke: Stroke; tool: Tool } | null = null;
+  private live: { kind: 'sculpt'; stroke: Stroke } | { kind: 'paint'; stroke: PaintStroke } | null = null;
 
   constructor(project: ClayProject = newProject(), options: ClayOptions = {}) {
     this.maxTriangles = options.maxTriangles ?? 500_000;
@@ -104,7 +108,21 @@ export class Clay {
   beginStroke(tool: Tool, radius: number, strength: number): void {
     if (this.live) this.cancelStroke();
     const stroke = this.engine.beginStroke({ tool, radius, strength, symmetry: this._project.settings.symmetry, snap: false });
-    this.live = { stroke, tool };
+    this.live = { kind: 'sculpt', stroke };
+  }
+
+  /**
+   * Start a live paint stroke. `paint` is a colour ("#rrggbb") or a preset
+   * name; soften ignores it. `endStroke` records a paint.brush or
+   * paint.soften step.
+   */
+  beginPaintStroke(tool: PaintTool, radius: number, strength: number, hardness: number, paint: string | null): void {
+    if (this.live) this.cancelStroke();
+    const target = tool === 'brush' ? this.paintTarget('paint', paint) : null;
+    const stroke = this.engine.beginPaintStroke({
+      tool, radius, strength, hardness, symmetry: this._project.settings.symmetry, snap: false, target,
+    });
+    this.live = { kind: 'paint', stroke };
   }
 
   strokePoint(point: PathPoint): void {
@@ -119,6 +137,20 @@ export class Clay {
     const live = this.live;
     if (!live) return;
     this.live = null;
+    if (live.kind === 'paint') {
+      const delta = live.stroke.end();
+      if (live.stroke.path.length === 0) return;
+      const o = live.stroke.options;
+      const step: Step = {
+        cmd: o.tool === 'brush' ? 'paint.brush' : 'paint.soften',
+        args: {
+          path: live.stroke.path, radius: o.radius, strength: o.strength, hardness: o.hardness, symmetry: o.symmetry, snap: false,
+          ...(o.target ? targetArgs(o.target) : {}),
+        },
+      };
+      this.record(step, { kind: 'paint', delta, bytes: delta.indices.byteLength + delta.old.byteLength });
+      return;
+    }
     const delta = live.stroke.end();
     if (live.stroke.path.length === 0) return;
     const o = live.stroke.options;
@@ -127,6 +159,20 @@ export class Clay {
       args: { tool: o.tool, path: live.stroke.path, radius: o.radius, strength: o.strength, symmetry: o.symmetry, snap: false },
     };
     this.record(step, { kind: 'delta', delta, bytes: delta.indices.byteLength + delta.old.byteLength });
+  }
+
+  /** A preset's recipe, including this project's edits to it. */
+  recipe(name: PresetName): Recipe {
+    return cleanRecipe(this._project.settings.recipes?.[name], PRESETS[name]);
+  }
+
+  /** "#rrggbb" or a preset name, as something to paint with. */
+  paintTarget(cmd: string, value: unknown): PaintTarget {
+    if (isHexColor(value)) return { color: value.toLowerCase() };
+    if (isPresetName(value)) return { preset: value, recipe: this.recipe(value) };
+    throw new CommandError(
+      `${cmd}: paint with a colour like "#7a4a2a" or a preset: ${PRESET_NAMES.join(', ')}.`,
+    );
   }
 
   cancelStroke(): void {
@@ -286,6 +332,39 @@ function unknownKeys(cmd: string, args: Args, allowed: string[]): void {
 const round = (v: number) => quantize(v, 1e4);
 const roundVec = (v: ArrayLike<number>) => Array.from(v, round);
 
+/** Step arguments for what to paint with; a preset carries its recipe so replays never change. */
+function targetArgs(target: PaintTarget): Args {
+  return 'color' in target ? { color: target.color } : { preset: target.preset, recipe: target.recipe };
+}
+
+/** The colour or preset of a paint command: color="#..." or preset="wet_wood" (color may also name a preset). */
+function paintArg(clay: Clay, cmd: string, args: Args): PaintTarget {
+  if (args.color !== undefined && args.preset !== undefined) {
+    throw new CommandError(`${cmd}: give a colour or a preset, not both.`);
+  }
+  return clay.paintTarget(cmd, args.preset ?? args.color);
+}
+
+function requiredPath(cmd: string, args: Args): number[][] {
+  const path = args.path;
+  if (!Array.isArray(path) || path.length === 0 || !path.every(isPoint)) {
+    throw new CommandError(`${cmd}: "path" must be a list of points, like [[0, 0.3, 0.2], [0.05, 0.3, 0.2]].`);
+  }
+  if (path.length > 5000) throw new CommandError(`${cmd}: "path" can have at most 5,000 points.`);
+  return path.map((p) => roundVec(p as number[]).map((v) => quantize(v)));
+}
+
+function requireModel(clay: Clay, cmd: string): NonNullable<Model['mesh']> {
+  const mesh = clay.model.mesh;
+  if (!mesh) throw new CommandError(`${cmd}: there is no model yet. Start from a shape first.`);
+  return mesh;
+}
+
+function defaultRadius(clay: Clay): number {
+  const mesh = clay.model.mesh;
+  return mesh ? Math.max(mesh.edgeLength * 3, 0.01) : 0.05;
+}
+
 // ---- the commands ----
 
 const list: CommandDef[] = [
@@ -354,6 +433,186 @@ const list: CommandDef[] = [
       }
       clay.pushStep({ cmd: 'detail', args: { level } });
       return { detail: level, triangles: clay.model.triangles };
+    },
+  },
+  {
+    name: 'paint.brush',
+    summary:
+      'Paint along a path of [x, y, z] points (snapped onto the surface). Paint with color="#rrggbb" (keeps the material\'s shine) ' +
+      'or preset="wet_wood" (sets colour and shine). strength 0..1 is how opaque one stroke is; hardness 0 = soft edge, 1 = hard edge.',
+    usage: 'paint.brush([[0.1, 0.3, 0.25], [0.2, 0.3, 0.25]], "#5a3d2b", radius=0.03, strength=0.8, hardness=0.5)',
+    params: ['path', 'color', 'radius', 'strength', 'hardness', 'symmetry'],
+    run(clay, args) {
+      const cmd = 'paint.brush';
+      unknownKeys(cmd, args, ['path', 'color', 'preset', 'radius', 'strength', 'hardness', 'symmetry']);
+      requireModel(clay, cmd);
+      const path = requiredPath(cmd, args);
+      const target = paintArg(clay, cmd, args);
+      clay.pushStep({
+        cmd,
+        args: {
+          path,
+          radius: optionalNumber(cmd, args, 'radius', defaultRadius(clay), 0.001, 10),
+          strength: optionalNumber(cmd, args, 'strength', 1, 0, 1),
+          hardness: optionalNumber(cmd, args, 'hardness', 0.5, 0, 1),
+          symmetry: optionalBoolean(cmd, args, 'symmetry', clay.project.settings.symmetry),
+          snap: true,
+          ...targetArgs(target),
+        },
+      });
+      return { ok: true };
+    },
+  },
+  {
+    name: 'paint.soften',
+    summary: 'Soften colour edges along a path (blurs the paint, not the shape).',
+    usage: 'paint.soften([[0.1, 0.3, 0.25], [0.2, 0.3, 0.25]], radius=0.03, strength=0.6)',
+    params: ['path', 'radius', 'strength', 'symmetry'],
+    run(clay, args) {
+      const cmd = 'paint.soften';
+      unknownKeys(cmd, args, ['path', 'radius', 'strength', 'symmetry']);
+      requireModel(clay, cmd);
+      clay.pushStep({
+        cmd,
+        args: {
+          path: requiredPath(cmd, args),
+          radius: optionalNumber(cmd, args, 'radius', defaultRadius(clay), 0.001, 10),
+          strength: optionalNumber(cmd, args, 'strength', 0.6, 0, 1),
+          hardness: 0,
+          symmetry: optionalBoolean(cmd, args, 'symmetry', clay.project.settings.symmetry),
+          snap: true,
+        },
+      });
+      return { ok: true };
+    },
+  },
+  {
+    name: 'paint.fill',
+    summary:
+      'Colour a whole part in one go, starting from the point nearest "at". A part ends at sharp edges, a different material, ' +
+      'or a clearly different colour (tolerance 0..1, default 0.2; 1 ignores colour).',
+    usage: 'paint.fill([0, 0.25, 0.25], "wet_wood")',
+    params: ['at', 'color', 'tolerance', 'symmetry'],
+    run(clay, args) {
+      const cmd = 'paint.fill';
+      unknownKeys(cmd, args, ['at', 'color', 'preset', 'tolerance', 'symmetry']);
+      requireModel(clay, cmd);
+      const at = requiredPoint(cmd, args, 'at').map((v) => quantize(v));
+      const target = paintArg(clay, cmd, args);
+      const tolerance = optionalNumber(cmd, args, 'tolerance', 0.2, 0, 1);
+      const symmetry = optionalBoolean(cmd, args, 'symmetry', clay.project.settings.symmetry);
+      clay.pushStep({ cmd, args: { at, tolerance: tolerance >= 1 ? 10 : tolerance, symmetry, ...targetArgs(target) } });
+      return { ok: true };
+    },
+  },
+  {
+    name: 'paint.all',
+    summary: 'Paint the whole model with a colour or a preset.',
+    usage: 'paint.all("earth")',
+    params: ['color'],
+    run(clay, args) {
+      const cmd = 'paint.all';
+      unknownKeys(cmd, args, ['color', 'preset']);
+      requireModel(clay, cmd);
+      clay.pushStep({ cmd: 'paint.all', args: targetArgs(paintArg(clay, cmd, args)) });
+      return { ok: true };
+    },
+  },
+  {
+    name: 'paint.preset',
+    summary:
+      'Paint a region with a material preset (colour plus shine). For now the region must be "all" (the whole model); ' +
+      `named regions such as "lid" arrive with bones and regions in phase 4. Presets: ${PRESET_NAMES.join(', ')}.`,
+    usage: 'paint.preset("all", "wet_wood")',
+    params: ['region', 'preset'],
+    run(clay, args) {
+      const cmd = 'paint.preset';
+      unknownKeys(cmd, args, ['region', 'preset']);
+      requireModel(clay, cmd);
+      let { region, preset } = args;
+      if (preset === undefined && isPresetName(region)) [region, preset] = ['all', region];
+      if (!isPresetName(preset)) throw new CommandError(`${cmd}: "preset" must be one of ${PRESET_NAMES.join(', ')}.`);
+      if (region !== 'all') {
+        throw new CommandError(
+          `${cmd}: named regions like "${String(region)}" arrive in phase 4. ` +
+          'Use "all" for the whole model, or paint.fill(at=[x, y, z], preset=...) to colour one part.',
+        );
+      }
+      clay.pushStep({ cmd: 'paint.all', args: targetArgs(clay.paintTarget(cmd, preset)) });
+      return { ok: true };
+    },
+  },
+  {
+    name: 'paint.wear',
+    summary:
+      'One-tap wear that reads the shape: dirt_in_cracks darkens hollows, worn_edges lightens sharp edges, ' +
+      'grime_from_below darkens and dampens the lower part. amount 0..1.',
+    usage: 'paint.wear("dirt_in_cracks", 0.7)',
+    params: ['effect', 'amount'],
+    run(clay, args) {
+      const cmd = 'paint.wear';
+      unknownKeys(cmd, args, ['effect', 'amount']);
+      requireModel(clay, cmd);
+      if (!isWearEffect(args.effect)) throw new CommandError(`${cmd}: "effect" must be one of ${WEAR_EFFECTS.join(', ')}.`);
+      const amount = optionalNumber(cmd, args, 'amount', 0.6, 0, 1);
+      clay.pushStep({ cmd, args: { effect: args.effect, amount } });
+      return { ok: true };
+    },
+  },
+  {
+    name: 'paint.pick',
+    summary: 'Read the paint at the point of the model nearest "at": colour, material, roughness, metalness.',
+    usage: 'paint.pick([0, 0.25, 0.25])',
+    params: ['at'],
+    run(clay, args) {
+      unknownKeys('paint.pick', args, ['at']);
+      return pickPaint(requireModel(clay, 'paint.pick'), requiredPoint('paint.pick', args, 'at'));
+    },
+  },
+  {
+    name: 'paint.recipe',
+    summary:
+      'Change a preset\'s recipe for this project: color, color2 ("#rrggbb"), pattern (smooth, grain, speckle, blotch), ' +
+      'scale (pattern size in metres), roughness and metalness (0..1). Applies to what you paint next. reset=true restores it.',
+    usage: 'paint.recipe("wet_wood", color="#3f2a1c", roughness=0.25)',
+    params: ['preset'],
+    run(clay, args) {
+      const cmd = 'paint.recipe';
+      const fields = ['color', 'color2', 'pattern', 'scale', 'roughness', 'metalness'];
+      unknownKeys(cmd, args, ['preset', 'reset', ...fields]);
+      if (!isPresetName(args.preset)) throw new CommandError(`${cmd}: "preset" must be one of ${PRESET_NAMES.join(', ')}.`);
+      const name = args.preset;
+      for (const key of ['color', 'color2']) {
+        if (args[key] !== undefined && !isHexColor(args[key])) throw new CommandError(`${cmd}: "${key}" must be a colour like "#7a4a2a".`);
+      }
+      if (args.pattern !== undefined && !['smooth', 'grain', 'speckle', 'blotch'].includes(args.pattern as string)) {
+        throw new CommandError(`${cmd}: "pattern" must be smooth, grain, speckle or blotch.`);
+      }
+      if (args.scale !== undefined) optionalNumber(cmd, args, 'scale', 0, 0.001, 1);
+      if (args.roughness !== undefined) optionalNumber(cmd, args, 'roughness', 0, 0, 1);
+      if (args.metalness !== undefined) optionalNumber(cmd, args, 'metalness', 0, 0, 1);
+      const reset = optionalBoolean(cmd, args, 'reset', false);
+      clay.updateProject((p) => {
+        const recipes = { ...(p.settings.recipes ?? {}) };
+        if (reset) delete recipes[name];
+        else {
+          const edit = { ...(recipes[name] ?? {}) };
+          for (const key of fields) if (args[key] !== undefined) edit[key] = args[key];
+          recipes[name] = edit;
+        }
+        p.settings.recipes = recipes;
+      });
+      return { preset: name, ...clay.recipe(name) };
+    },
+  },
+  {
+    name: 'paint.materials',
+    summary: 'List the material presets with their recipes (including this project\'s edits).',
+    usage: 'paint.materials()',
+    params: [],
+    run(clay, args) {
+      unknownKeys('paint.materials', args, []);
+      return PRESET_NAMES.map((name) => ({ preset: name, label: PRESET_LABELS[name], ...clay.recipe(name) }));
     },
   },
   {
@@ -529,8 +788,19 @@ export interface Description {
   budget_triangles: number;
   game_triangles: number;
   game_ready: 'green' | 'empty';
+  /** Share of the surface painted with each material, largest first. */
+  materials: { material: PresetName; share: number }[];
   steps: number;
   text: string;
+}
+
+function materialShares(mesh: Model['mesh']): { material: PresetName; share: number }[] {
+  if (!mesh) return [];
+  const counts = new Map<number, number>();
+  for (let v = 0; v < mesh.vertexCount; v++) counts.set(mesh.matIds[v], (counts.get(mesh.matIds[v]) ?? 0) + 1);
+  return [...counts]
+    .map(([id, n]) => ({ material: presetName(id), share: Math.round((n / mesh.vertexCount) * 100) / 100 }))
+    .sort((a, b) => b.share - a.share);
 }
 
 export function describe(clay: Clay): Description {
@@ -539,11 +809,15 @@ export function describe(clay: Clay): Description {
   const box = model.mesh?.bounds() ?? null;
   const game = Math.min(model.triangles, limit);
   const size = box ? (box.getSize(new THREE.Vector3()).toArray().map(round) as Vec3) : null;
+  const materials = materialShares(model.mesh);
+  const painted = materials.length
+    ? ` Painted with ${materials.map((m) => `${m.material} ${Math.round(m.share * 100)}%`).join(', ')}.`
+    : '';
   const text = model.shape && size && box
     ? `"${project.name}": started from a ${model.shape}; now ${size.map((n) => n.toFixed(2)).join(' × ')} m (w × h × d), ` +
       `x ${round(box.min.x)}..${round(box.max.x)}, y ${round(box.min.y)}..${round(box.max.y)}, z ${round(box.min.z)}..${round(box.max.z)}. ` +
       `${model.triangles.toLocaleString('en')} triangles at ${model.detail} detail; exports at ${game.toLocaleString('en')} ` +
-      `for a ${project.settings.budget} budget. Symmetry ${project.settings.symmetry ? 'on' : 'off'}. ${project.steps.length} steps.`
+      `for a ${project.settings.budget} budget.${painted} Symmetry ${project.settings.symmetry ? 'on' : 'off'}. ${project.steps.length} steps.`
     : `"${project.name}": empty. Start from a shape.`;
   return {
     name: project.name,
@@ -557,6 +831,7 @@ export function describe(clay: Clay): Description {
     budget_triangles: limit,
     game_triangles: game,
     game_ready: model.mesh ? 'green' : 'empty',
+    materials,
     steps: project.steps.length,
     text,
   };
@@ -573,6 +848,16 @@ export function stepLabel(step: Step): string {
     }
     case 'detail':
       return `Detail: ${String(step.args.level)}`;
+    case 'paint.brush':
+      return `Paint: ${paintLabel(step.args)}`;
+    case 'paint.soften':
+      return 'Soften paint';
+    case 'paint.fill':
+      return `Fill: ${paintLabel(step.args)}`;
+    case 'paint.all':
+      return `Whole model: ${paintLabel(step.args)}`;
+    case 'paint.wear':
+      return isWearEffect(step.args.effect) ? WEAR_LABELS[step.args.effect] : 'Wear';
     default:
       return step.cmd;
   }
@@ -586,3 +871,8 @@ export const TOOL_LABELS: Record<Tool, string> = {
   flatten: 'Flatten',
   pinch: 'Pinch',
 };
+
+function paintLabel(args: Args): string {
+  if (isPresetName(args.preset)) return PRESET_LABELS[args.preset];
+  return typeof args.color === 'string' ? args.color : 'paint';
+}

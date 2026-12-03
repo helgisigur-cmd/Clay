@@ -54,7 +54,11 @@ export function parseProject(text: string): ClayProject {
     ...fresh,
     created: typeof data.created === 'string' ? data.created : fresh.created,
     modified: typeof data.modified === 'string' ? data.modified : fresh.modified,
-    settings: { budget, symmetry: settings.symmetry === true },
+    settings: {
+      budget,
+      symmetry: settings.symmetry === true,
+      ...(isRecord(settings.recipes) ? { recipes: settings.recipes as Record<string, Record<string, unknown>> } : {}),
+    },
     steps: data.steps as ClayProject['steps'],
     checkpoints: Array.isArray(data.checkpoints) ? (data.checkpoints as ClayProject['checkpoints']) : [],
   };

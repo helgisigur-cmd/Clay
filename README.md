@@ -4,9 +4,10 @@ A beginner 3D asset tool for tablets and phones: sculpt, paint and rig a simple
 model, then send it straight to Godot as a `.glb`. Built as an installable web
 app (PWA) with three.js, TypeScript and Preact.
 
-**Status: Phase 1 (Sculpt + script panel).** Six sculpt tools, mirror
-symmetry, a detail slider, a history you can scrub, the Run Script panel,
-and `describe()`. Export simplifies the sculpt to the game budget.
+**Status: Phase 2 (Paint).** Sculpt (six tools, mirror, detail levels, a
+history you can scrub, the Run Script panel) and Paint (brush, fill,
+eyedropper, soften, nine material presets, smart wear). Export simplifies to
+the game budget and keeps the paint.
 
 ## Run it
 
@@ -47,6 +48,17 @@ Hold **Hold to carve** with your thumb to turn Add into Carve while stroking.
 splits every triangle into four, keeping the sculpt; the top level is limited
 on phones. **Pen only** (shown once a stylus is used) stops palm smudges.
 
+**Paint** (the Paint tab) stores colour on the mesh's points (vertex colour),
+so there is no UV unwrapping. **Brush** paints where you stroke (Opacity
+slider, Soft/Hard edge), **Fill** colours a whole part with one tap (a part
+ends at sharp edges or a different material), **Pick colour** picks a colour
+off the model, **Soften** blurs colour edges. The strip along the bottom holds
+the **material presets** (wood, wet wood, rusty iron, stone, earth, cloth,
+pale skin, dead skin): one tap sets colour *and* shine. **Edit material**
+changes a preset's colours, pattern and shine for this project. **Wear…**
+has one-tap **Dirt in cracks**, **Worn edges** and **Grime from below**,
+which read the model's shape. **Whole model** paints everything at once.
+
 The **history slider** at the bottom scrubs back and forward through every
 step. Starting a new change from an earlier point drops the later steps.
 
@@ -54,7 +66,11 @@ step. Starting a new change from an earlier point drops the later steps.
 (meshoptimizer), with sharp edges kept sharp: metres, origin at the base,
 front facing +Z, mesh named after the project. On a tablet it opens the share sheet
 (Save to Files, a synced cloud folder); on a desktop it downloads. Put it in
-your Godot project's `assets` folder and Godot imports it.
+your Godot project's `assets` folder and Godot imports it. Paint goes along as
+vertex colour (`COLOR_0`), and each preset becomes its own material with its
+roughness and metalness (`earth_crate_wet_wood`, …). **File → Godot tips**
+has a short import checklist; if a model ever shows up white in Godot, turn on
+the material's *Vertex Color → Use as Albedo*.
 
 Work autosaves on the device (IndexedDB). **Save .clay** downloads the project
 as readable JSON: settings plus the list of steps.
@@ -76,6 +92,14 @@ sculpt("pinch", path=[[-0.1, 0.25, 0.2], [-0.03, 0.22, 0.22], [0.05, 0.18, 0.21]
 describe()
 ```
 
+```python
+# an old crate from a damp hold
+paint.preset("all", "wet_wood")
+paint.wear("dirt_in_cracks", 0.7)
+paint.wear("grime_from_below", 0.6)
+paint.fill([0, 0.5, 0], "earth")          # the lid
+```
+
 ## The command layer
 
 Every button calls a command, and scripts or Claude call the same ones. In the
@@ -91,7 +115,9 @@ await clay.run('export')                                // { fileName, data, tri
 ```
 
 Shapes: `crate`, `cube`, `sphere`, `cylinder`, `plank`. Tools: `add`, `carve`,
-`smooth`, `grab`, `flatten`, `pinch`. Budgets: `prop` (3,000 triangles),
+`smooth`, `grab`, `flatten`, `pinch`. Paint commands: `paint.brush`,
+`paint.soften`, `paint.fill`, `paint.all`, `paint.preset`, `paint.wear`,
+`paint.pick`, `paint.recipe`, `paint.materials`. Budgets: `prop` (3,000 triangles),
 `character` (10,000), `hero` (25,000).
 
 A project is a list of steps. Strokes are stored as their path, radius and
@@ -102,8 +128,8 @@ file is small and readable and the history survives closing the app.
 
 ```
 src/core/   command layer (clay.ts), scripts, project file, engine (model.ts), .glb export, autosave
-src/core/mesh/  starting meshes, the sculpt mesh (spatial grid, undo deltas), brushes
+src/core/mesh/  starting meshes, the sculpt mesh (spatial grid, undo deltas, vertex paint), brushes, paint
 src/view/   three.js viewport and the touch camera
 src/ui/     Preact interface, file share/download
-tests/      vitest: commands, meshes, brushes, exact replay and undo, scripts, glTF validation
+tests/      vitest: commands, meshes, brushes, paint, exact replay and undo, scripts, glTF validation
 ```

@@ -17,8 +17,15 @@ npm run build      # static files in dist/, host them anywhere
 ```
 
 To try it on a tablet, run `npm run dev` on a computer on the same Wi-Fi and
-open the "Network" address it prints. To install it to the home screen, the
-built app must be served over HTTPS (e.g. GitHub Pages).
+open the "Network" address it prints.
+
+## Hosting (GitHub Pages)
+
+`.github/workflows/pages.yml` runs the tests on every push and publishes the
+default branch to GitHub Pages. One-time setup: in the repository's
+**Settings → Pages**, set **Source** to **GitHub Actions**. The app is then at
+`https://helgisigur-cmd.github.io/Clay/`. On an iPad, open that address in
+Safari and choose **Share → Add to Home Screen** to install it.
 
 ## Using it
 

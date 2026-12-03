@@ -1,5 +1,6 @@
 import { useState } from 'preact/hooks';
 import type { Clay } from '../core/clay';
+import { MoodRow } from './ClaudePanels';
 import {
   PATTERNS, PRESETS, PRESET_LABELS, PRESET_NAMES, WEAR_EFFECTS, WEAR_LABELS, isPresetName, type Pattern, type PresetName, type WearEffect,
 } from '../core/mesh/paint';
@@ -62,6 +63,7 @@ export function WearPanel({ clay, act, onClose }: { clay: Clay; act: Act; onClos
         <h2>Smart wear</h2>
         <button class="close" onClick={onClose}>Close</button>
       </header>
+      <MoodRow clay={clay} act={act} />
       <p class="muted">Each one reads the model's shape. Apply them after the base colours; undo takes one back.</p>
       {WEAR_EFFECTS.map((effect) => (
         <div class="wear-row" key={effect}>

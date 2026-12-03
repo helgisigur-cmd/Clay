@@ -21,6 +21,7 @@ export const SHAPES: Record<ShapeName, ShapeDef> = {
   cylinder: { label: 'Cylinder', defaultSize: [0.4, 0.8, 0.4], material: 'clay' },
   plank: { label: 'Plank', defaultSize: [1.2, 0.04, 0.2], material: 'wood' },
   figure: { label: 'Figure', defaultSize: [1.7, 1.75, 0.3], material: 'clay' },
+  animal: { label: 'Animal', defaultSize: [0.3, 0.6, 0.9], material: 'clay' },
 };
 
 export const SHAPE_NAMES = Object.keys(SHAPES) as ShapeName[];

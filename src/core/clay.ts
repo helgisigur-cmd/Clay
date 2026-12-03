@@ -13,6 +13,17 @@ import {
 import { FILE_EXTENSION, isRecord, newProject, parseProject, serializeProject, slugify } from './project';
 import { SHAPES, SHAPE_NAMES, isShapeName } from './shapes';
 import { BUDGET_TRIANGLES, type Budget, type ClayProject, type Step, type Vec3 } from './types';
+import { REGION_TOOLS, isRegionName, isRegionTool, regionInfo, regionKey } from './regions';
+import { KNOWN_THINGS, formatScript, rigFor, suggestMood, suggestShape, type Call } from './suggest';
+
+/** The 3D view, when there is one: lets commands take pictures of the model. */
+export interface ClayView {
+  /** A PNG of the model from a view, as a data: URL. */
+  screenshot(view: ScreenshotView, size: number): Promise<string>;
+}
+
+export type ScreenshotView = 'front' | 'back' | 'left' | 'right' | 'top' | 'three_quarter' | 'current';
+export const SCREENSHOT_VIEWS: ScreenshotView[] = ['front', 'back', 'left', 'right', 'top', 'three_quarter', 'current'];
 
 /**
  * The command layer. Every button in the interface calls `clay.run(...)`,
@@ -45,6 +56,8 @@ export interface ClayOptions {
 
 export class Clay {
   readonly maxTriangles: number;
+  /** Set by the 3D view; null in tests and scripts without a screen. */
+  view: ClayView | null = null;
   private readonly undoBudget: number;
   private _project: ClayProject;
   private engine = new Engine();
@@ -209,6 +222,28 @@ export class Clay {
       args: { tool: o.tool, path: live.stroke.path, radius: o.radius, strength: o.strength, symmetry: o.symmetry, snap: false },
     };
     this.record(step, { kind: 'delta', delta, bytes: delta.indices.byteLength + delta.old.byteLength });
+  }
+
+  /** Run a list of suggested commands, stopping at the first that fails. */
+  runCalls(calls: Call[]): { ran: number; results: unknown[] } {
+    const results: unknown[] = [];
+    for (const c of calls) {
+      try {
+        results.push(this.run(c.name, c.args));
+      } catch (err) {
+        throw new CommandError(`${c.name}: ${err instanceof Error ? err.message : String(err)} (after ${results.length} of ${calls.length} commands)`);
+      }
+    }
+    return { ran: results.length, results };
+  }
+
+  /** The points of a named region (for commands that read a region). */
+  regionMask(name: string): Uint8Array {
+    try {
+      return this.engine.regionMask(name);
+    } catch (err) {
+      throw new CommandError(err instanceof Error ? err.message : String(err));
+    }
   }
 
   /** A preset's recipe, including this project's edits to it. */
@@ -377,6 +412,48 @@ function unknownKeys(cmd: string, args: Args, allowed: string[]): void {
   if (extra.length) {
     throw new CommandError(`${cmd}: unknown option ${extra.map((k) => `"${k}"`).join(', ')}. Allowed: ${allowed.join(', ') || 'none'}.`);
   }
+}
+
+function regionNameArg(cmd: string, args: Args): string {
+  const name = args.name;
+  if (!isRegionName(name)) throw new CommandError(`${cmd}: "name" must be a short name like "lid" or "left hand" (letters, numbers, spaces).`);
+  if (regionKey(name) === 'all') throw new CommandError(`${cmd}: "all" always means the whole model; pick another name.`);
+  return regionKey(name);
+}
+
+/** An optional region argument, checked to exist (returns its key). */
+function optionalRegion(clay: Clay, cmd: string, args: Args): string | undefined {
+  const region = args.region;
+  if (region === undefined) return undefined;
+  if (typeof region !== 'string' || !region.trim()) throw new CommandError(`${cmd}: "region" must be a region name like "lid", or "all".`);
+  try {
+    clay.regionMask(region);
+  } catch (err) {
+    throw new CommandError(`${cmd}: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  return regionKey(region);
+}
+
+function regionSummary(clay: Clay, name: string): unknown {
+  const part = describe(clay).parts.find((p) => p.name === name);
+  if (!part || part.share === 0) return { name, warning: 'The region is empty: no point of the model is inside it.' };
+  return part;
+}
+
+/** Body parts a skinned model can use as regions without naming them first. */
+function bodyParts(clay: Clay): string[] {
+  const rig = clay.model.rig;
+  if (!rig?.weights) return [];
+  const all = ['head', 'neck', 'torso', 'arms', 'left arm', 'right arm', 'hands', 'left hand', 'right hand', 'legs', 'left leg', 'right leg', 'feet', 'left foot', 'right foot', 'tail', 'lid'];
+  return all.filter((n) => {
+    if (clay.model.regions.has(regionKey(n))) return false;
+    try {
+      clay.regionMask(n);
+      return true;
+    } catch {
+      return false;
+    }
+  });
 }
 
 const round = (v: number) => quantize(v, 1e4);
@@ -571,8 +648,8 @@ const list: CommandDef[] = [
   {
     name: 'paint.preset',
     summary:
-      'Paint a region with a material preset (colour plus shine). For now the region must be "all" (the whole model); ' +
-      `named regions such as "lid" arrive with bones and regions in phase 4. Presets: ${PRESET_NAMES.join(', ')}.`,
+      'Paint a region with a material preset (colour plus shine): "all", a region you named (region.part, region.box...), ' +
+      `or a body part of a skinned model ("head", "hands", "left arm", "torso", "legs", "feet"). Presets: ${PRESET_NAMES.join(', ')}.`,
     usage: 'paint.preset("all", "wet_wood")',
     params: ['region', 'preset'],
     run(clay, args) {
@@ -583,10 +660,10 @@ const list: CommandDef[] = [
       if (preset === undefined && isPresetName(region)) [region, preset] = ['all', region];
       if (!isPresetName(preset)) throw new CommandError(`${cmd}: "preset" must be one of ${PRESET_NAMES.join(', ')}.`);
       if (region !== 'all') {
-        throw new CommandError(
-          `${cmd}: named regions like "${String(region)}" arrive in phase 4. ` +
-          'Use "all" for the whole model, or paint.fill(at=[x, y, z], preset=...) to colour one part.',
-        );
+        if (typeof region !== 'string') throw new CommandError(`${cmd}: "region" must be a region name like "lid", or "all".`);
+        clay.regionMask(region);
+        clay.pushStep({ cmd: 'paint.region', args: { region: regionKey(region), ...targetArgs(clay.paintTarget(cmd, preset)) } });
+        return { ok: true };
       }
       clay.pushStep({ cmd: 'paint.all', args: targetArgs(clay.paintTarget(cmd, preset)) });
       return { ok: true };
@@ -596,16 +673,17 @@ const list: CommandDef[] = [
     name: 'paint.wear',
     summary:
       'One-tap wear that reads the shape: dirt_in_cracks darkens hollows, worn_edges lightens sharp edges, ' +
-      'grime_from_below darkens and dampens the lower part. amount 0..1.',
+      'grime_from_below darkens and dampens the lower part. amount 0..1. region (optional) keeps it to one region.',
     usage: 'paint.wear("dirt_in_cracks", 0.7)',
-    params: ['effect', 'amount'],
+    params: ['effect', 'amount', 'region'],
     run(clay, args) {
       const cmd = 'paint.wear';
-      unknownKeys(cmd, args, ['effect', 'amount']);
+      unknownKeys(cmd, args, ['effect', 'amount', 'region']);
       requireModel(clay, cmd);
       if (!isWearEffect(args.effect)) throw new CommandError(`${cmd}: "effect" must be one of ${WEAR_EFFECTS.join(', ')}.`);
       const amount = optionalNumber(cmd, args, 'amount', 0.6, 0, 1);
-      clay.pushStep({ cmd, args: { effect: args.effect, amount } });
+      const region = optionalRegion(clay, cmd, args);
+      clay.pushStep({ cmd, args: { effect: args.effect, amount, ...(region ? { region } : {}) } });
       return { ok: true };
     },
   },
@@ -814,6 +892,233 @@ const list: CommandDef[] = [
     },
   },
   {
+    name: 'paint.region',
+    summary: 'Paint a whole region with a colour ("#rrggbb") or a preset. Regions: "all", ones you named, or body parts of a skinned model.',
+    usage: 'paint.region("lid", preset="rusty_iron")',
+    params: ['region', 'color'],
+    run(clay, args) {
+      const cmd = 'paint.region';
+      unknownKeys(cmd, args, ['region', 'color', 'preset']);
+      requireModel(clay, cmd);
+      const region = optionalRegion(clay, cmd, args);
+      if (!region) throw new CommandError(`${cmd}: "region" must be a region name like "lid", or "all".`);
+      clay.pushStep({ cmd, args: { region, ...targetArgs(paintArg(clay, cmd, args)) } });
+      return { ok: true };
+    },
+  },
+  {
+    name: 'paint.swap',
+    summary: 'Repaint everything painted with one preset in another, e.g. wood → wet_wood (optionally only inside a region).',
+    usage: 'paint.swap("wood", "wet_wood")',
+    params: ['from', 'to', 'region'],
+    run(clay, args) {
+      const cmd = 'paint.swap';
+      unknownKeys(cmd, args, ['from', 'to', 'region']);
+      requireModel(clay, cmd);
+      if (!isPresetName(args.from) || !isPresetName(args.to)) throw new CommandError(`${cmd}: "from" and "to" must be presets: ${PRESET_NAMES.join(', ')}.`);
+      const region = optionalRegion(clay, cmd, args);
+      clay.pushStep({ cmd, args: { from: args.from, to: args.to, recipe: clay.recipe(args.to), ...(region ? { region } : {}) } });
+      return { ok: true };
+    },
+  },
+  {
+    name: 'paint.mood',
+    summary:
+      'Paint suggestion from a mood, e.g. "waterlogged and rotten", "old and rusty", "muddy": swaps materials and adds wear. ' +
+      'Runs the suggestion (undo takes it back step by step) and returns it as a script. dry_run=true only returns the script.',
+    usage: 'paint.mood("waterlogged and rotten")',
+    params: ['text', 'region', 'dry_run'],
+    run(clay, args) {
+      const cmd = 'paint.mood';
+      unknownKeys(cmd, args, ['text', 'region', 'dry_run']);
+      requireModel(clay, cmd);
+      const text = requiredString(cmd, args, 'text');
+      const region = optionalRegion(clay, cmd, args);
+      const { calls, moods } = suggestMood(text, region, describe(clay).materials.map((m) => m.material));
+      if (!calls.length) {
+        throw new CommandError(`${cmd}: no mood words found in "${text}". Try words like waterlogged, rotten, old, muddy, rusty, scuffed, broken.`);
+      }
+      const script = formatScript(calls, `mood: ${moods.join(', ')}`);
+      if (optionalBoolean(cmd, args, 'dry_run', false)) return { script };
+      clay.runCalls(calls);
+      return { script, moods };
+    },
+  },
+  {
+    name: 'region.part',
+    summary:
+      'Name a part of the model: the area around the point nearest "at", up to sharp edges, a different material or colour ' +
+      '(like Fill). symmetry adds the mirrored part; add=true adds to a region you already have.',
+    usage: 'region.part("lid", at=[0, 0.5, 0])',
+    params: ['name', 'at', 'tolerance', 'symmetry', 'add'],
+    run(clay, args) {
+      const cmd = 'region.part';
+      unknownKeys(cmd, args, ['name', 'at', 'tolerance', 'symmetry', 'add']);
+      requireModel(clay, cmd);
+      const name = regionNameArg(cmd, args);
+      const at = requiredPoint(cmd, args, 'at').map((v) => quantize(v));
+      const tolerance = optionalNumber(cmd, args, 'tolerance', 0.2, 0, 1);
+      const symmetry = optionalBoolean(cmd, args, 'symmetry', clay.project.settings.symmetry);
+      clay.pushStep({ cmd, args: { name, at, tolerance: tolerance >= 1 ? 10 : tolerance, symmetry, add: optionalBoolean(cmd, args, 'add', false) } });
+      return regionSummary(clay, name);
+    },
+  },
+  {
+    name: 'region.box',
+    summary: 'Name the part of the model inside a box from "min" [x, y, z] to "max" [x, y, z] (metres). add=true adds to an existing region.',
+    usage: 'region.box("lid", min=[-0.5, 0.44, -0.3], max=[0.5, 0.6, 0.3])',
+    params: ['name', 'min', 'max', 'add'],
+    run(clay, args) {
+      const cmd = 'region.box';
+      unknownKeys(cmd, args, ['name', 'min', 'max', 'add']);
+      requireModel(clay, cmd);
+      const name = regionNameArg(cmd, args);
+      const min = requiredPoint(cmd, args, 'min').map((v) => quantize(v));
+      const max = requiredPoint(cmd, args, 'max').map((v) => quantize(v));
+      clay.pushStep({ cmd, args: { name, min, max, add: optionalBoolean(cmd, args, 'add', false) } });
+      return regionSummary(clay, name);
+    },
+  },
+  {
+    name: 'region.sphere',
+    summary: 'Name the part of the model within "radius" metres of "at" (e.g. a face, a knot in the wood). symmetry adds the mirror image.',
+    usage: 'region.sphere("face", at=[0, 1.6, 0.1], radius=0.09)',
+    params: ['name', 'at', 'radius', 'symmetry', 'add'],
+    run(clay, args) {
+      const cmd = 'region.sphere';
+      unknownKeys(cmd, args, ['name', 'at', 'radius', 'symmetry', 'add']);
+      requireModel(clay, cmd);
+      const name = regionNameArg(cmd, args);
+      clay.pushStep({
+        cmd,
+        args: {
+          name,
+          at: requiredPoint(cmd, args, 'at').map((v) => quantize(v)),
+          radius: optionalNumber(cmd, args, 'radius', 0.1, 0.001, 50),
+          symmetry: optionalBoolean(cmd, args, 'symmetry', clay.project.settings.symmetry),
+          add: optionalBoolean(cmd, args, 'add', false),
+        },
+      });
+      return regionSummary(clay, name);
+    },
+  },
+  {
+    name: 'region.bones',
+    summary: 'Name the part of a skinned model that follows these bones most, e.g. region.bones("face", ["Head"]).',
+    usage: 'region.bones("left arm", ["LeftUpperArm", "LeftLowerArm"])',
+    params: ['name', 'bones', 'add'],
+    run(clay, args) {
+      const cmd = 'region.bones';
+      unknownKeys(cmd, args, ['name', 'bones', 'add']);
+      requireModel(clay, cmd);
+      const name = regionNameArg(cmd, args);
+      const bones = args.bones;
+      if (!Array.isArray(bones) || !bones.length || !bones.every((b) => typeof b === 'string')) {
+        throw new CommandError(`${cmd}: "bones" must be a list of bone names, like ["Head"].`);
+      }
+      clay.pushStep({ cmd, args: { name, bones, add: optionalBoolean(cmd, args, 'add', false) } });
+      return regionSummary(clay, name);
+    },
+  },
+  {
+    name: 'region.delete',
+    summary: 'Forget a named region (the model does not change).',
+    usage: 'region.delete("lid")',
+    params: ['name'],
+    run(clay, args) {
+      unknownKeys('region.delete', args, ['name']);
+      clay.pushStep({ cmd: 'region.delete', args: { name: regionNameArg('region.delete', args) } });
+      return { ok: true };
+    },
+  },
+  {
+    name: 'region.list',
+    summary: 'List the named regions (share of the model, box, materials), and the body parts a skinned model offers.',
+    usage: 'region.list()',
+    params: [],
+    run(clay, args) {
+      unknownKeys('region.list', args, []);
+      return { regions: describe(clay).parts, body_parts: bodyParts(clay) };
+    },
+  },
+  {
+    name: 'sculpt.region',
+    summary:
+      `Sculpt a whole region at once: ${REGION_TOOLS.join(', ')}. strength 0..1. The edge of the region blends in. ` +
+      'Roughen gives weathered stone or rotten wood.',
+    usage: 'sculpt.region("lid", "flatten", strength=0.8)',
+    params: ['region', 'tool', 'strength'],
+    run(clay, args) {
+      const cmd = 'sculpt.region';
+      unknownKeys(cmd, args, ['region', 'tool', 'strength']);
+      requireModel(clay, cmd);
+      const region = optionalRegion(clay, cmd, args);
+      if (!region) throw new CommandError(`${cmd}: "region" must be a region name like "lid", or "all".`);
+      if (!isRegionTool(args.tool)) throw new CommandError(`${cmd}: "tool" must be one of ${REGION_TOOLS.join(', ')}.`);
+      clay.pushStep({ cmd, args: { region, tool: args.tool, strength: optionalNumber(cmd, args, 'strength', 0.5, 0, 1) } });
+      return { ok: true };
+    },
+  },
+  {
+    name: 'make',
+    summary:
+      'Text to starting shape: build a starting model from a one-line request, e.g. "an old waterlogged crate of earth", ' +
+      `"a sailor", "a rough rock", "a barrel". Adds named parts, paint and bones where it helps. Knows: ${KNOWN_THINGS.join(', ')} ` +
+      '(and similar words). Returns the script it ran; dry_run=true only returns the script.',
+    usage: 'make("an old waterlogged crate of earth")',
+    params: ['text', 'dry_run'],
+    run(clay, args) {
+      const cmd = 'make';
+      unknownKeys(cmd, args, ['text', 'dry_run']);
+      const text = requiredString(cmd, args, 'text');
+      let suggestion: ReturnType<typeof suggestShape>;
+      try {
+        suggestion = suggestShape(text);
+      } catch (err) {
+        throw new CommandError(`${cmd}: ${err instanceof Error ? err.message : String(err)}`);
+      }
+      const script = formatScript(suggestion.calls, `${text.trim()} → ${suggestion.label}`);
+      if (optionalBoolean(cmd, args, 'dry_run', false)) return { script, label: suggestion.label };
+      if (clay.project.name === 'untitled' || clay.project.name === 'my crate') clay.run('rename', { name: text.trim().replace(/^(an?|the)\s+/i, '').slice(0, 40) });
+      if (clay.model.mesh) clay.run('checkpoint', { label: `before make: ${text.trim().slice(0, 40)}` });
+      clay.runCalls(suggestion.calls);
+      return { script, label: suggestion.label, model: describe(clay).text };
+    },
+  },
+  {
+    name: 'bones.suggest',
+    summary: 'Rig suggestion: pick the skeleton for this shape (figure → human, animal → four legs, others → prop), fit it and auto-skin.',
+    usage: 'bones.suggest()',
+    params: ['dry_run'],
+    run(clay, args) {
+      const cmd = 'bones.suggest';
+      unknownKeys(cmd, args, ['dry_run']);
+      requireModel(clay, cmd);
+      const calls = rigFor(clay.model.shape);
+      const script = formatScript(calls);
+      if (optionalBoolean(cmd, args, 'dry_run', false)) return { script };
+      clay.runCalls(calls);
+      return { script, ...boneList(clay) };
+    },
+  },
+  {
+    name: 'screenshot',
+    summary:
+      `A picture of the model as a PNG data URL. view: ${SCREENSHOT_VIEWS.join(', ')} ("left" looks at the model's own left side, +X). ` +
+      'size in pixels (default 512). Needs Clay open on a screen.',
+    usage: 'screenshot(view="front")',
+    params: ['view', 'size'],
+    run(clay, args) {
+      const cmd = 'screenshot';
+      unknownKeys(cmd, args, ['view', 'size']);
+      const view = (args.view ?? 'three_quarter') as ScreenshotView;
+      if (!SCREENSHOT_VIEWS.includes(view)) throw new CommandError(`${cmd}: "view" must be one of ${SCREENSHOT_VIEWS.join(', ')}.`);
+      const size = Math.round(optionalNumber(cmd, args, 'size', 512, 64, 2048));
+      if (!clay.view) throw new CommandError(`${cmd}: there is no screen here. Open Clay in a browser to take pictures.`);
+      return clay.view.screenshot(view, size).then((image) => ({ view, width: size, height: size, image }));
+    },
+  },
+  {
     name: 'symmetry',
     summary: 'Turn mirror symmetry across x = 0 on or off for new strokes.',
     usage: 'symmetry(true)',
@@ -952,13 +1257,17 @@ const list: CommandDef[] = [
   },
   {
     name: 'export',
-    summary: 'Make a game-ready .glb for Godot, simplified to the budget. Returns a promise of { fileName, data, triangles }.',
-    usage: 'export()',
-    params: [],
+    summary:
+      'Make a game-ready .glb for Godot, simplified to the budget (prop, character, hero; default: the project\'s). ' +
+      'Returns a promise of { fileName, data, triangles, bones, notes }.',
+    usage: 'export(budget="prop")',
+    params: ['budget'],
     run(clay, args) {
-      unknownKeys('export', args, []);
+      unknownKeys('export', args, ['budget']);
       if (!clay.model.geometry) throw new CommandError('export: there is no model yet. Start from a shape first.');
-      return exportGlb(clay.model, clay.project.name, BUDGET_TRIANGLES[clay.project.settings.budget]);
+      const budget = args.budget ?? clay.project.settings.budget;
+      if (typeof budget !== 'string' || !(budget in BUDGET_TRIANGLES)) throw new CommandError('export: "budget" must be prop, character or hero.');
+      return exportGlb(clay.model, clay.project.name, BUDGET_TRIANGLES[budget as Budget]);
     },
   },
   {
@@ -1008,6 +1317,8 @@ export interface Description {
   game_ready: 'green' | 'empty';
   /** Share of the surface painted with each material, largest first. */
   materials: { material: PresetName; share: number }[];
+  /** Named regions: share of the model, box (metres) and the materials on them. */
+  parts: { name: string; share: number; min: number[]; max: number[]; materials: PresetName[] }[];
   /** The skeleton: template, number of bones and whether the skin is set up. */
   bones: { template: string; count: number; skin: 'none' | 'ready' | 'stale' } | null;
   steps: number;
@@ -1033,6 +1344,21 @@ export function describe(clay: Clay): Description {
   const painted = materials.length
     ? ` Painted with ${materials.map((m) => `${m.material} ${Math.round(m.share * 100)}%`).join(', ')}.`
     : '';
+  const parts = model.mesh
+    ? [...model.regions].map(([name, mask]) => {
+      const info = regionInfo(model.mesh!, mask);
+      const mats = new Map<number, number>();
+      for (let v = 0; v < mask.length; v++) if (mask[v]) mats.set(model.mesh!.matIds[v], (mats.get(model.mesh!.matIds[v]) ?? 0) + 1);
+      return {
+        name,
+        share: info ? Math.round(info.share * 100) / 100 : 0,
+        min: info ? roundVec(info.min) : [],
+        max: info ? roundVec(info.max) : [],
+        materials: [...mats].sort((a, b) => b[1] - a[1]).map(([id]) => presetName(id)),
+      };
+    })
+    : [];
+  const partText = parts.length ? ` Parts: ${parts.map((p) => `${p.name} (${p.materials.join('/') || 'empty'})`).join(', ')}.` : '';
   const rig = model.rig;
   const bones = rig ? { template: rig.template, count: rig.names.length, skin: (!rig.weights ? 'none' : rig.stale ? 'stale' : 'ready') as 'none' | 'ready' | 'stale' } : null;
   const boneText = bones
@@ -1040,10 +1366,10 @@ export function describe(clay: Clay): Description {
       (bones.skin === 'none' ? 'not skinned yet.' : bones.skin === 'stale' ? 'joints moved since auto-skin.' : 'skinned.')
     : '';
   const text = model.shape && size && box
-    ? `"${project.name}": started from a ${model.shape}; now ${size.map((n) => n.toFixed(2)).join(' × ')} m (w × h × d), ` +
+    ? `"${project.name}": started from ${/^[aeiou]/.test(model.shape) ? "an" : "a"} ${model.shape}; now ${size.map((n) => n.toFixed(2)).join(' × ')} m (w × h × d), ` +
       `x ${round(box.min.x)}..${round(box.max.x)}, y ${round(box.min.y)}..${round(box.max.y)}, z ${round(box.min.z)}..${round(box.max.z)}. ` +
       `${model.triangles.toLocaleString('en')} triangles at ${model.detail} detail; exports at ${game.toLocaleString('en')} ` +
-      `for a ${project.settings.budget} budget.${painted}${boneText} Symmetry ${project.settings.symmetry ? 'on' : 'off'}. ${project.steps.length} steps.`
+      `for a ${project.settings.budget} budget.${painted}${partText}${boneText} Symmetry ${project.settings.symmetry ? 'on' : 'off'}. ${project.steps.length} steps.`
     : `"${project.name}": empty. Start from a shape.`;
   return {
     name: project.name,
@@ -1058,6 +1384,7 @@ export function describe(clay: Clay): Description {
     game_triangles: game,
     game_ready: model.mesh ? 'green' : 'empty',
     materials,
+    parts,
     bones,
     steps: project.steps.length,
     text,
@@ -1085,6 +1412,19 @@ export function stepLabel(step: Step): string {
       return `Whole model: ${paintLabel(step.args)}`;
     case 'paint.wear':
       return isWearEffect(step.args.effect) ? WEAR_LABELS[step.args.effect] : 'Wear';
+    case 'paint.region':
+      return `${step.args.region === 'all' ? 'Whole model' : String(step.args.region).replace(/_/g, ' ')}: ${paintLabel(step.args)}`;
+    case 'paint.swap':
+      return `Swap ${String(step.args.from).replace(/_/g, ' ')} → ${String(step.args.to).replace(/_/g, ' ')}`;
+    case 'sculpt.region':
+      return `${String(step.args.tool)[0].toUpperCase()}${String(step.args.tool).slice(1)} ${String(step.args.region).replace(/_/g, ' ')}`;
+    case 'region.part':
+    case 'region.box':
+    case 'region.sphere':
+    case 'region.bones':
+      return `Name part: ${String(step.args.name).replace(/_/g, ' ')}`;
+    case 'region.delete':
+      return `Forget part: ${String(step.args.name).replace(/_/g, ' ')}`;
     case 'bones.template':
       return isTemplateName(step.args.template) ? `Bones: ${TEMPLATE_LABELS[step.args.template].toLowerCase()}` : 'Remove bones';
     case 'bones.move':

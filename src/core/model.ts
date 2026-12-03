@@ -2,7 +2,7 @@ import type * as THREE from 'three';
 import { buildBaseMesh } from './mesh/baseMeshes';
 import { Stroke, isTool, type PathPoint, type StrokeOptions } from './mesh/brushes';
 import {
-  PRESETS, PaintStroke, applyWear, cleanRecipe, fillPart, isHexColor, isPresetName, isWearEffect, paintAll,
+  PRESETS, PRESET_NAMES, PaintStroke, applyWear, cleanRecipe, fillPart, isHexColor, isPresetName, isWearEffect, paintAll, paintMask, partMask,
   type PaintStrokeOptions, type PaintTarget, type PaintTool,
 } from './mesh/paint';
 import { SculptMesh, type Delta, type PaintDelta } from './mesh/SculptMesh';
@@ -10,6 +10,9 @@ import {
   WeightStroke, autoSkin, boneIndex, fitJoints, isTemplateName, makeRig, moveJoint, revertWeights, subdivideWeights,
   type Rig, type WeightDelta, type WeightStrokeOptions,
 } from './rig';
+import {
+  boneMask, bonesForRegion, boxMask, isRegionTool, regionKey, sculptRegion, sphereMask, subdivideMask, type Mask,
+} from './regions';
 import { SHAPES, isShapeName } from './shapes';
 import type { ShapeName, Step, Vec3 } from './types';
 
@@ -26,6 +29,8 @@ export interface Model {
   triangles: number;
   /** Skeleton and skin weights, if the model has bones. */
   rig: Rig | null;
+  /** Named regions (keys are lower case with underscores). */
+  regions: ReadonlyMap<string, Mask>;
 }
 
 /** How to take a step back: a list of moved vertices, or the whole previous model. */
@@ -41,9 +46,10 @@ interface ModelState {
   detail: Detail;
   mesh: SculptMesh | null;
   rig: Rig | null;
+  regions: Map<string, Mask>;
 }
 
-const EMPTY: ModelState = { shape: null, size: null, detail: 'low', mesh: null, rig: null };
+const EMPTY: ModelState = { shape: null, size: null, detail: 'low', mesh: null, rig: null, regions: new Map() };
 
 export class StepError extends Error {}
 
@@ -75,7 +81,7 @@ export class Engine {
         // New shapes start painted with their material (built-in recipe, so replays match).
         const material = SHAPES[shape].material;
         paintAll(mesh, { preset: material, recipe: PRESETS[material] });
-        this.state = { shape, size, detail: 'low', mesh, rig: null };
+        this.state = { shape, size, detail: 'low', mesh, rig: null, regions: new Map() };
         return { kind: 'model', model: before, bytes: before.mesh?.byteSize ?? 0 };
       }
       case 'detail': {
@@ -91,16 +97,21 @@ export class Engine {
         const rig = before.rig;
         let weights = rig?.weights ?? null;
         const B = rig?.names.length ?? 0;
+        const regions = new Map(before.regions);
+        const carry = (oldV: number, parents: Uint32Array) => {
+          if (weights) weights = subdivideWeights(weights, B, oldV, parents);
+          for (const [k, m] of regions) regions.set(k, subdivideMask(m, oldV, parents));
+        };
         let raw = mesh.subdivide();
-        if (weights) weights = subdivideWeights(weights, B, mesh.vertexCount, raw.parents!);
+        carry(mesh.vertexCount, raw.parents!);
         for (let i = current + 1; i < target; i++) {
           const m = new SculptMesh(raw);
           raw = m.subdivide();
-          if (weights) weights = subdivideWeights(weights, B, m.vertexCount, raw.parents!);
+          carry(m.vertexCount, raw.parents!);
           m.dispose();
         }
         // Skin weights follow the new points (each the average of the two it sits between).
-        this.state = { ...before, detail: level, mesh: new SculptMesh(raw), rig: rig ? { ...rig, weights } : null };
+        this.state = { ...before, detail: level, mesh: new SculptMesh(raw), rig: rig ? { ...rig, weights } : null, regions };
         return { kind: 'model', model: before, bytes: before.mesh?.byteSize ?? 0 };
       }
       case 'sculpt': {
@@ -140,9 +151,71 @@ export class Engine {
         if (!isWearEffect(effect)) throw new StepError(`wear: unknown effect "${String(effect)}".`);
         const amount = Math.min(1, Math.max(0, Number(step.args.amount)));
         if (!Number.isFinite(amount)) throw new StepError('wear: "amount" must be a number from 0 to 1.');
+        const mask = step.args.region === undefined ? null : this.regionMask(step.args.region);
         mesh.beginPaintRecord();
-        applyWear(mesh, effect, amount);
+        applyWear(mesh, effect, amount, mask);
         return paintRecord(mesh.endPaintRecord());
+      }
+      case 'paint.region': {
+        const mesh = this.requireMesh('paint');
+        const mask = this.regionMask(step.args.region);
+        const target = paintTarget('paint', step.args);
+        mesh.beginPaintRecord();
+        paintMask(mesh, mask, target);
+        return paintRecord(mesh.endPaintRecord());
+      }
+      case 'paint.swap': {
+        const mesh = this.requireMesh('paint');
+        const from = step.args.from;
+        if (!isPresetName(from)) throw new StepError(`paint.swap: unknown preset "${String(from)}".`);
+        const id = PRESET_NAMES.indexOf(from);
+        const region = step.args.region === undefined ? null : this.regionMask(step.args.region);
+        const mask = new Uint8Array(mesh.vertexCount);
+        for (let v = 0; v < mask.length; v++) mask[v] = mesh.matIds[v] === id && (!region || region[v]) ? 1 : 0;
+        mesh.beginPaintRecord();
+        paintMask(mesh, mask, paintTarget('paint', { preset: step.args.to, recipe: step.args.recipe }));
+        return paintRecord(mesh.endPaintRecord());
+      }
+      case 'sculpt.region': {
+        const mesh = this.requireMesh('sculpt');
+        const mask = this.regionMask(step.args.region);
+        if (!isRegionTool(step.args.tool)) throw new StepError(`sculpt.region: unknown tool "${String(step.args.tool)}".`);
+        mesh.beginRecord();
+        sculptRegion(mesh, mask, step.args.tool, Number(step.args.strength));
+        const delta = mesh.endRecord();
+        return { kind: 'delta', delta, bytes: delta.indices.byteLength + delta.old.byteLength };
+      }
+      case 'region.part':
+      case 'region.box':
+      case 'region.sphere':
+      case 'region.bones': {
+        const mesh = this.requireMesh('region');
+        const a = step.args;
+        let mask: Mask;
+        if (step.cmd === 'region.part') {
+          const at = a.at as Vec3;
+          const seeds = [mesh.nearestVertex(at)];
+          if (a.symmetry === true && at[0] !== 0) seeds.push(mesh.nearestVertex([-at[0], at[1], at[2]]));
+          mask = partMask(mesh, seeds, typeof a.tolerance === 'number' ? a.tolerance : undefined);
+        } else if (step.cmd === 'region.box') {
+          mask = boxMask(mesh, a.min as Vec3, a.max as Vec3);
+        } else if (step.cmd === 'region.sphere') {
+          mask = sphereMask(mesh, a.at as Vec3, Number(a.radius), a.symmetry === true);
+        } else {
+          const rig = this.state.rig;
+          if (!rig?.weights) throw new StepError('region: bone regions need bones and auto-skin first.');
+          const bones = (a.bones as string[]).map((n) => this.requireBone(rig, n));
+          mask = boneMask(mesh, rig, bones);
+        }
+        if (a.add === true) {
+          const old = this.state.regions.get(regionKey(String(a.name)));
+          if (old) mask = mask.map((m, v) => m | old[v]);
+        }
+        return this.setRegion(String(a.name), mask);
+      }
+      case 'region.delete': {
+        if (!this.state.regions.has(regionKey(String(step.args.name)))) throw new StepError(`region: there is no region called "${String(step.args.name)}".`);
+        return this.setRegion(String(step.args.name), null);
       }
       case 'bones.template': {
         const mesh = this.requireMesh('bones');
@@ -206,6 +279,33 @@ export class Engine {
     this.state.mesh?.dispose();
     this.state = { ...EMPTY };
     return steps.map((step) => this.apply(step));
+  }
+
+  /** The points of a named region: one you made, a body part from the bones ("left hand"), or "all". */
+  regionMask(name: unknown): Mask {
+    const mesh = this.requireMesh('region');
+    const key = regionKey(String(name));
+    if (key === 'all') return new Uint8Array(mesh.vertexCount).fill(1);
+    const own = this.state.regions.get(key);
+    if (own) return own;
+    const rig = this.state.rig;
+    if (rig?.weights) {
+      const bones = bonesForRegion(rig, key);
+      if (bones.length) return boneMask(mesh, rig, bones);
+    }
+    const names = [...this.state.regions.keys()];
+    throw new StepError(
+      `There is no region called "${String(name)}". ${names.length ? `Regions: ${names.join(', ')}.` : 'Make one first, e.g. region.part("lid", at=[0, 0.5, 0]).'}`,
+    );
+  }
+
+  private setRegion(name: string, mask: Mask | null): UndoRecord {
+    const before = this.state;
+    const regions = new Map(before.regions);
+    if (mask) regions.set(regionKey(name), mask);
+    else regions.delete(regionKey(name));
+    this.state = { ...before, regions };
+    return { kind: 'model', model: before, bytes: (mask?.byteLength ?? 0) + 256 };
   }
 
   /** Swap in a new skeleton; undo brings the old one back (the mesh is shared, not copied). */

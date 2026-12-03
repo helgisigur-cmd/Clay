@@ -410,11 +410,18 @@ export const FILL_TOLERANCE = 0.2;
  * Points on the bounding sharp edges are painted too, so the colour reaches the corner.
  */
 export function fillPart(mesh: SculptMesh, seeds: number[], target: PaintTarget, tolerance = FILL_TOLERANCE): number {
-  const res = resolve(target);
+  return paintMask(mesh, partMask(mesh, seeds, tolerance), target);
+}
+
+/**
+ * The points of the part around each seed: bounded by sharp edges, a change of
+ * material, or a clearly different colour (1 = in the part).
+ */
+export function partMask(mesh: SculptMesh, seeds: number[], tolerance = FILL_TOLERANCE): Uint8Array {
   const ns = mesh.neighbourStart, nl = mesh.neighbourList;
   // 0 unseen, 1 in the part, 2 not in it (different material or colour)
   const state = new Uint8Array(mesh.vertexCount);
-  // Points on a sharp edge belong to the faces on both sides: paint them, but do not spread from them.
+  // Points on a sharp edge belong to the faces on both sides: include them, but do not spread from them.
   const sharp = new Int8Array(mesh.vertexCount).fill(-1);
   const onSharpEdge = (v: number) => {
     if (sharp[v] < 0) {
@@ -428,10 +435,8 @@ export function fillPart(mesh: SculptMesh, seeds: number[], target: PaintTarget,
     }
     return sharp[v] === 1;
   };
-  const start: number[] = [], full: number[] = [], other: number[] = [];
+  const other: number[] = [];
   const tone = (c: number[]) => [Math.sqrt(Math.max(0, c[0])), Math.sqrt(Math.max(0, c[1])), Math.sqrt(Math.max(0, c[2]))];
-  let painted = 0;
-
   for (const seed of seeds) {
     if (state[seed] === 1) continue;
     mesh.paintAtStart(seed, other);
@@ -441,10 +446,6 @@ export function fillPart(mesh: SculptMesh, seeds: number[], target: PaintTarget,
     state[seed] = 1;
     for (let head = 0; head < queue.length; head++) {
       const v = queue[head];
-      mesh.paintAtStart(v, start);
-      sample(res, mesh, v, start, full);
-      blendInto(mesh, v, start, full, 1);
-      painted++;
       if (v !== seed && onSharpEdge(v)) continue;
       for (let k = ns[v]; k < ns[v + 1]; k++) {
         const w = nl[k];
@@ -461,6 +462,23 @@ export function fillPart(mesh: SculptMesh, seeds: number[], target: PaintTarget,
         queue.push(w);
       }
     }
+  }
+  const mask = new Uint8Array(mesh.vertexCount);
+  for (let v = 0; v < mask.length; v++) mask[v] = state[v] === 1 ? 1 : 0;
+  return mask;
+}
+
+/** Paint every point in a mask (1 = paint). Returns how many were painted. */
+export function paintMask(mesh: SculptMesh, mask: ArrayLike<number>, target: PaintTarget): number {
+  const res = resolve(target);
+  const start: number[] = [], full: number[] = [];
+  let painted = 0;
+  for (let v = 0; v < mesh.vertexCount; v++) {
+    if (!mask[v]) continue;
+    mesh.paintAtStart(v, start);
+    sample(res, mesh, v, start, full);
+    blendInto(mesh, v, start, full, 1);
+    painted++;
   }
   return painted;
 }
@@ -544,7 +562,7 @@ const BARE_IRON = hexToLinear('#7d7f82');
  * - worn_edges lightens sharp edges (and shows bare metal on rusty iron),
  * - grime_from_below darkens and dampens the lower part, as if it stood in a wet hold.
  */
-export function applyWear(mesh: SculptMesh, effect: WearEffect, amount: number): number {
+export function applyWear(mesh: SculptMesh, effect: WearEffect, amount: number, mask: ArrayLike<number> | null = null): number {
   const V = mesh.vertexCount;
   const p = mesh.positions, c = mesh.colors, s = mesh.surface;
   const k = cavity(mesh);
@@ -553,6 +571,7 @@ export function applyWear(mesh: SculptMesh, effect: WearEffect, amount: number):
   const rusty = presetId('rusty_iron');
   let changed = 0;
   for (let v = 0; v < V; v++) {
+    if (mask && !mask[v]) continue;
     const i = v * 3;
     const x = p[i], y = p[i + 1], z = p[i + 2];
     // Uneven, so it looks like real wear and not a stencil.

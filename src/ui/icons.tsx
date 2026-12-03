@@ -31,6 +31,12 @@ export function ShapeIcon({ shape }: { shape: ShapeName }) {
           <path d="M5.5 5.5v13c0 1.4 2.9 2.5 6.5 2.5s6.5-1.1 6.5-2.5v-13" />
         </g>
       )}
+      {shape === 'animal' && (
+        <g {...common}>
+          <circle cx="18.5" cy="7" r="2.2" />
+          <path d="M16.8 8.6L14.5 11H6.5L3.5 8.5M6.5 11l-.8 8M9 11.5l.3 7.5M14 11.5l-.3 7.5M16.5 11l.8 8" />
+        </g>
+      )}
       {shape === 'figure' && (
         <g {...common}>
           <circle cx="12" cy="4.5" r="2.2" />

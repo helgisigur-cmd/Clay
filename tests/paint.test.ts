@@ -145,9 +145,9 @@ describe('paint', () => {
     expect(mesh.surface[mesh.vertexCount * 2 - 2]).toBeCloseTo(0.92);
   });
 
-  it('paint.preset paints "all"; named regions wait for phase 4', () => {
+  it('paint.preset paints "all"; an unknown region says how to make one', () => {
     const clay = crate();
-    expect(() => clay.run('paint.preset', { region: 'lid', preset: 'wet_wood' })).toThrow(/phase 4/);
+    expect(() => clay.run('paint.preset', { region: 'lid', preset: 'wet_wood' })).toThrow(/no region called "lid".*region\.part/);
     clay.run('paint.preset', { region: 'all', preset: 'wet_wood' });
     expect(clay.model.mesh!.matIds.every((m) => m === presetId('wet_wood'))).toBe(true);
     expect(() => clay.run('paint.brush', { path: STROKE, color: 'tartan' })).toThrow(/colour like/);

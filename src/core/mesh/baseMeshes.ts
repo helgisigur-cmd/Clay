@@ -39,7 +39,9 @@ export function buildBaseMesh(shape: ShapeName, size: Vec3): RawMesh {
     case 'cylinder':
       return cylinderMesh(size);
     case 'figure':
-      return figureMesh(size);
+      return fieldMesh(figureField, [-0.9, -0.05, -0.2], [0.9, 1.8, 0.25], size);
+    case 'animal':
+      return fieldMesh(animalField, [-0.2, -0.05, -0.55], [0.2, 0.65, 0.62], size);
   }
 }
 
@@ -260,14 +262,31 @@ function figureField(x: number, y: number, z: number): number {
   return d;
 }
 
-function figureMesh([w, h, d]: Vec3): RawMesh {
-  const min: [number, number, number] = [-0.9, -0.05, -0.2];
-  const max: [number, number, number] = [0.9, 1.8, 0.25];
-  // Pick the grid so the figure has about LOW_DETAIL_TRIANGLES triangles.
-  let cell = 0.016;
-  let mesh = surfaceNets(figureField, min, max, cell);
+/**
+ * A plain four-legged animal (about a dog's shape), standing, facing +Z, with
+ * a neck, head and tail: the Four-legged animal bone template fits it.
+ */
+function animalField(x: number, y: number, z: number): number {
+  const ax = Math.abs(x);
+  const k = 0.05;
+  let d = capsule(ax, y, z, [0, 0.38, -0.25], [0, 0.4, 0.17], 0.12); // body
+  d = smin(d, capsule(ax, y, z, [0, 0.42, 0.16], [0, 0.5, 0.32], 0.065), k * 1.8); // neck
+  d = smin(d, capsule(ax, y, z, [0, 0.53, 0.32], [0, 0.49, 0.46], 0.07), k * 0.6); // head and snout
+  d = smin(d, capsule(ax, y, z, [0, 0.41, -0.33], [0, 0.37, -0.47], 0.025), k * 0.4); // tail
+  d = smin(d, capsule(ax, y, z, [0.075, 0.36, 0.19], [0.075, 0.04, 0.2], 0.038), k); // front leg
+  d = smin(d, capsule(ax, y, z, [0.075, 0.035, 0.2], [0.075, 0.03, 0.25], 0.03), k * 0.4); // front paw
+  d = smin(d, capsule(ax, y, z, [0.075, 0.36, -0.26], [0.075, 0.04, -0.27], 0.042), k); // back leg
+  d = smin(d, capsule(ax, y, z, [0.075, 0.035, -0.27], [0.075, 0.03, -0.22], 0.03), k * 0.4); // back paw
+  return d;
+}
+
+/** Mesh a shape made of capsules and stretch it to the asked size. */
+function fieldMesh(field: (x: number, y: number, z: number) => number, min: [number, number, number], max: [number, number, number], [w, h, d]: Vec3): RawMesh {
+  // Pick the grid so the shape has about LOW_DETAIL_TRIANGLES triangles.
+  let cell = 0.016 * (max[1] - min[1]) / 1.85;
+  let mesh = surfaceNets(field, min, max, cell);
   cell *= Math.sqrt(mesh.index.length / 3 / LOW_DETAIL_TRIANGLES);
-  mesh = surfaceNets(figureField, min, max, cell);
+  mesh = surfaceNets(field, min, max, cell);
   // Stretch to the asked size exactly: width, height from y = 0, depth centred.
   const p = mesh.positions;
   let maxX = 0, minY = Infinity, maxY = -Infinity, minZ = Infinity, maxZ = -Infinity;

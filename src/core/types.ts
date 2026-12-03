@@ -1,6 +1,6 @@
 export type Vec3 = [number, number, number];
 
-export type ShapeName = 'sphere' | 'cube' | 'cylinder' | 'plank' | 'crate' | 'figure';
+export type ShapeName = 'sphere' | 'cube' | 'cylinder' | 'plank' | 'crate' | 'figure' | 'animal';
 
 /** Game budgets for export, in triangles. */
 export type Budget = 'prop' | 'character' | 'hero';

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import type { Clay } from '../core/clay';
+import type { Clay, ScreenshotView } from '../core/clay';
 import type { Tool } from '../core/mesh/brushes';
 import { BonesView } from './BonesView';
 import { TouchCamera } from './TouchCamera';
@@ -52,6 +52,8 @@ const PICK_REFRESH_MS = 40;
 export class Viewport {
   readonly renderer: THREE.WebGLRenderer;
   private _brush: BrushSettings = { ...DEFAULT_BRUSH };
+  /** The next tap on the model goes here instead of to the tool (e.g. to name a part). */
+  tapOnce: ((point: [number, number, number]) => void) | null = null;
   /** A joint handle was tapped. */
   onSelectBone: ((name: string) => void) | null = null;
   /** Called when a pen is first seen, so the interface can offer stylus-only mode. */
@@ -81,7 +83,7 @@ export class Viewport {
     grabPlane: THREE.Plane | null;
   } | null = null;
   /** A fill or eyedropper tap waiting for the finger to lift (a second finger cancels it). */
-  private tap: { tool: 'fill' | 'pick'; point: THREE.Vector3; started: number } | null = null;
+  private tap: { tool: 'fill' | 'pick' | 'once'; point: THREE.Vector3; started: number } | null = null;
 
   constructor(private container: HTMLElement, private clay: Clay) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
@@ -143,6 +145,7 @@ export class Viewport {
     this.resize();
 
     this.showModel(true);
+    clay.view = { screenshot: (view, size) => Promise.resolve(this.screenshot(view, size)) };
     this.unsubscribe = clay.onChange((reason) => {
       const last = clay.project.steps[clay.project.steps.length - 1];
       this.showModel(reason === 'open' || (reason === 'step' && last?.cmd === 'new'));
@@ -168,7 +171,48 @@ export class Viewport {
     this.controls.frame(box);
   }
 
+  /**
+   * A square PNG of the model from one side (or as on screen), as a data: URL.
+   * "left" looks at the model's own left side (+X), as you would see it
+   * standing on that side.
+   */
+  screenshot(view: ScreenshotView, size: number): string {
+    const box = this.clay.model.mesh?.bounds() ?? new THREE.Box3(new THREE.Vector3(-0.5, 0, -0.5), new THREE.Vector3(0.5, 1, 0.5));
+    const centre = box.getCenter(new THREE.Vector3());
+    const radius = Math.max(0.05, box.getSize(new THREE.Vector3()).length() / 2);
+    let cam: THREE.PerspectiveCamera;
+    if (view === 'current') {
+      cam = this.camera.clone();
+      cam.aspect = 1;
+    } else {
+      const dirs: Record<Exclude<ScreenshotView, 'current'>, [number, number, number]> = {
+        front: [0, 0.12, 1], back: [0, 0.12, -1], left: [1, 0.12, 0], right: [-1, 0.12, 0], top: [0, 1, 0.0001], three_quarter: [0.75, 0.5, 1],
+      };
+      cam = new THREE.PerspectiveCamera(30, 1, 0.01, 200);
+      const dist = (radius / Math.sin(THREE.MathUtils.degToRad(cam.fov) / 2)) * 1.05;
+      cam.position.copy(centre).addScaledVector(new THREE.Vector3(...dirs[view]).normalize(), dist);
+      cam.lookAt(centre);
+    }
+    cam.updateProjectionMatrix();
+    const canvas = this.renderer.domElement;
+    const ratio = this.renderer.getPixelRatio();
+    const cursor = this.cursor.visible;
+    this.cursor.visible = false;
+    this.clay.model.mesh?.flushToGpu();
+    // Draw once at the picture's size, read it, and put the screen back (all before the browser repaints).
+    this.renderer.setPixelRatio(1);
+    this.renderer.setSize(size, size, false);
+    this.renderer.render(this.scene, cam);
+    const url = canvas.toDataURL('image/png');
+    this.renderer.setPixelRatio(ratio);
+    this.cursor.visible = cursor;
+    this.resize();
+    this.renderer.render(this.scene, this.camera);
+    return url;
+  }
+
   dispose(): void {
+    if (this.clay.view) this.clay.view = null;
     this.unsubscribe();
     this.resizeObserver.disconnect();
     this.controls.dispose();
@@ -187,6 +231,12 @@ export class Viewport {
     if (this.brush.stylusOnly && e.pointerType === 'touch') return false;
     const mesh = this.clay.model.mesh;
     if (!mesh) return false;
+    if (this.tapOnce) {
+      const hit = this.pick(e, 0);
+      if (!hit) return false;
+      this.tap = { tool: 'once', point: hit.point.clone(), started: performance.now() };
+      return true;
+    }
     if (this.brush.mode === 'bones') return this.bonesStart(e);
     const hit = this.pick(e, 0);
     if (!hit) return false;
@@ -395,8 +445,14 @@ export class Viewport {
     this.afterDab();
   }
 
-  private runTap(tool: 'fill' | 'pick', point: THREE.Vector3): void {
+  private runTap(tool: 'fill' | 'pick' | 'once', point: THREE.Vector3): void {
     const at = [point.x, point.y, point.z];
+    if (tool === 'once') {
+      const fn = this.tapOnce;
+      this.tapOnce = null;
+      fn?.([point.x, point.y, point.z]);
+      return;
+    }
     try {
       if (tool === 'fill') this.clay.run('paint.fill', { at, color: this.brush.paint });
       else this.onPick?.(this.clay.run('paint.pick', { at }) as { color: string; material: string });

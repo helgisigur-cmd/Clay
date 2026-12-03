@@ -11,6 +11,8 @@ import { saveAutosave } from '../core/storage';
 import { BUDGET_TRIANGLES, type Budget } from '../core/types';
 import { BONE_TOOL_IDS, DEFAULT_BRUSH, PAINT_TOOL_IDS, Viewport, type BoneToolId, type BrushSettings, type PaintToolId } from '../view/Viewport';
 import { BoneSteps, TemplatePicker } from './BonesPanels';
+import { ClaudePanel, MakeBox, PartsPanel } from './ClaudePanels';
+import { Bridge, type BridgeStatus } from '../core/bridge';
 import { deliverFile, pickTextFile } from './files';
 import { HistoryBar } from './HistoryBar';
 import { BoneToolIcon, PaintToolIcon, ShapeIcon, ToolIcon } from './icons';
@@ -41,7 +43,9 @@ const PAINT_TOOL_HINTS: Record<PaintToolId, string> = {
   soften: 'Blurs hard colour edges',
 };
 
-type PanelId = 'script' | 'wear' | 'recipe' | 'godot' | 'template';
+type PanelId = 'script' | 'wear' | 'recipe' | 'godot' | 'template' | 'claude' | 'parts';
+
+const BRIDGE_KEY = 'clay.bridge';
 
 const DETAIL_LABELS: Record<Detail, string> = { low: 'Low', medium: 'Med', high: 'High' };
 
@@ -107,6 +111,10 @@ export function App({ clay }: { clay: Clay }) {
   const [customColor, setCustomColor] = useState(() => (isHexColor(brush.paint) ? brush.paint : '#b5643c'));
   const painting = brush.mode === 'paint';
   const boning = brush.mode === 'bones';
+  const [bridgeStatus, setBridgeStatus] = useState<BridgeStatus>('off');
+  const [bridgeLog, setBridgeLog] = useState<{ text: string; error?: string }[]>([]);
+  const bridge = useRef<Bridge | null>(null);
+  const [naming, setNaming] = useState<string | null>(null);
 
   const showToast = (text: string, error = false) => setToast({ text, error });
 
@@ -126,6 +134,42 @@ export function App({ clay }: { clay: Clay }) {
     (window as unknown as { clayViewport: Viewport }).clayViewport = v;
     return () => v.dispose();
   }, [clay]);
+
+  // The connection to Claude on this computer (MCP server), remembered between visits.
+  useEffect(() => {
+    const b = new Bridge(clay);
+    b.onStatus = setBridgeStatus;
+    b.onJob = (text, error) => setBridgeLog((l) => [{ text, error }, ...l].slice(0, 30));
+    bridge.current = b;
+    try {
+      if (localStorage.getItem(BRIDGE_KEY) === 'on') b.start();
+    } catch {
+      /* private mode */
+    }
+    return () => b.stop();
+  }, [clay]);
+  const toggleBridge = (on: boolean) => {
+    if (on) bridge.current?.start();
+    else bridge.current?.stop();
+    try {
+      localStorage.setItem(BRIDGE_KEY, on ? 'on' : 'off');
+    } catch {
+      /* private mode */
+    }
+  };
+
+  // Naming a part: the next tap on the model picks it.
+  useEffect(() => {
+    const v = viewport.current;
+    if (!v) return;
+    v.tapOnce = naming
+      ? (at) => {
+        const name = naming;
+        setNaming(null);
+        act(() => clay.run('region.part', { name, at }), `"${name}" named. Paint it from the Parts list.`);
+      }
+      : null;
+  }, [naming]);
 
   // Remember the brush between visits.
   useEffect(() => {
@@ -287,7 +331,7 @@ export function App({ clay }: { clay: Clay }) {
               aria-pressed={w.id === brush.mode}
               onClick={() => {
                 setBrush((b) => ({ ...b, mode: w.id }));
-                if (w.id !== 'paint' && (panel === 'wear' || panel === 'recipe')) setPanel(null);
+                if (w.id !== 'paint' && (panel === 'wear' || panel === 'recipe' || panel === 'parts')) setPanel(null);
                 if (w.id !== 'bones' && panel === 'template') setPanel(null);
               }}
             >
@@ -336,11 +380,15 @@ export function App({ clay }: { clay: Clay }) {
                 <button role="menuitem" onClick={openFile} disabled={busy}>Open .clay…</button>
                 <button role="menuitem" onClick={saveFile} disabled={busy}>Save .clay</button>
                 <button role="menuitem" onClick={() => { setMenuOpen(false); setPanel('godot'); }}>Godot tips…</button>
+                <button role="menuitem" onClick={() => { setMenuOpen(false); setPanel('claude'); }}>Connect to Claude…</button>
               </div>
             )}
           </div>
           <button class="primary" onClick={sendToGame} disabled={busy || !model.mesh}>Send to game</button>
         </div>
+        {bridgeStatus === 'connected' && (
+          <button class="claude-chip" onClick={() => setPanel('claude')} title="Claude Desktop or Claude Code can use Clay">Claude connected</button>
+        )}
         <button class="project-name" onClick={rename} title="Rename">
           <span class="name">{project.name}</span>
           <span class={`save-state ${saveState}`}>
@@ -418,6 +466,7 @@ export function App({ clay }: { clay: Clay }) {
               <h2>Start from a shape</h2>
               {model.mesh && <button class="close" onClick={() => setShapesOpen(false)}>Close</button>}
             </header>
+            <MakeBox clay={clay} act={act} onDone={() => setShapesOpen(false)} />
             <div class="shape-picker-grid">
               {SHAPE_NAMES.map((s) => (
                 <button
@@ -464,6 +513,10 @@ export function App({ clay }: { clay: Clay }) {
           <RecipePanel clay={clay} preset={brush.paint} act={act} onClose={() => setPanel(null)} />
         )}
         {panel === 'godot' && <GodotTips onClose={() => setPanel(null)} />}
+        {panel === 'claude' && <ClaudePanel status={bridgeStatus} log={bridgeLog} onToggle={toggleBridge} onClose={() => setPanel(null)} />}
+        {panel === 'parts' && model.mesh && (
+          <PartsPanel clay={clay} act={act} paint={brush.paint} naming={naming} onNamePart={setNaming} onClose={() => { setNaming(null); setPanel(null); }} />
+        )}
       </main>
 
       <aside class="sidebar" aria-label="Brush">
@@ -517,6 +570,9 @@ export function App({ clay }: { clay: Clay }) {
             </button>
             <button class={`side ${panel === 'wear' ? 'on' : ''}`} disabled={!model.mesh} onClick={() => togglePanel('wear')} title="Dirt, worn edges and grime in one tap">
               Wear…
+            </button>
+            <button class={`side ${panel === 'parts' ? 'on' : ''}`} disabled={!model.mesh} onClick={() => togglePanel('parts')} title="Named parts: paint a whole part in one tap">
+              Parts…
             </button>
             <button
               class={`side toggle ${project.settings.symmetry ? 'on' : ''}`}

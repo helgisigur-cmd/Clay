@@ -4,12 +4,14 @@ A beginner 3D asset tool for tablets and phones: sculpt, paint and rig a simple
 model, then send it straight to Godot as a `.glb`. Built as an installable web
 app (PWA) with three.js, TypeScript and Preact.
 
-**Status: Phase 3 (Bones).** Sculpt (six tools, mirror, detail levels, a
+**Status: Phase 4 (AI connection).** Sculpt (six tools, mirror, detail levels, a
 history you can scrub, the Run Script panel), Paint (brush, fill,
 eyedropper, soften, nine material presets, smart wear) and Bones (skeleton
 templates with Godot's humanoid bone names, joint handles, auto-skin, a pose
-test and a fix-up brush). Export simplifies to the game budget and keeps the
-paint and the skeleton.
+test and a fix-up brush). Claude can work in Clay through a small MCP server
+(Claude Desktop or Claude Code on the same computer), and named parts, "make
+from words" and mood-based paint work for people and Claude alike. Export
+simplifies to the game budget and keeps the paint and the skeleton.
 
 ## Run it
 
@@ -115,6 +117,52 @@ paint.wear("grime_from_below", 0.6)
 paint.fill([0, 0.5, 0], "earth")          # the lid
 ```
 
+## Connecting Claude Desktop or Claude Code (MCP)
+
+`public/clay-mcp.mjs` is a one-file MCP server (Node 18+, no packages). The
+app serves it too: **File → Connect to Claude…** has a download link and the
+setup lines.
+
+```sh
+claude mcp add clay -- node /path/to/clay-mcp.mjs          # Claude Code
+```
+
+```json
+{ "mcpServers": { "clay": { "command": "node", "args": ["/path/to/clay-mcp.mjs"] } } }
+```
+
+(the second goes in Claude Desktop's `claude_desktop_config.json`). Then open
+Clay in Chrome, Edge or Firefox **on the same computer** and turn on the switch
+in **Connect to Claude**; a green "Claude connected" chip appears. Claude gets
+six tools: `clay_command` (any command), `clay_script`, `clay_describe`,
+`clay_screenshot` (front, back, left, right, top, three_quarter, current),
+`clay_export` (saves the .glb straight into a folder, such as your Godot
+project's `assets`) and `clay_help`. The server listens on
+`http://127.0.0.1:41847` only (set `CLAY_PORT` to change it); Clay asks it for
+work and sends answers back, so nothing leaves the computer. It cannot reach a
+tablet or phone, and Safari may block the local connection.
+
+**Made for Claude, usable by hand:**
+
+- **Make from words** (top of the shape picker, or `make("an old waterlogged
+  crate of earth")`): a starting model with named parts, paint and bones.
+  Knows crates/boxes/coffins, rocks, barrels, planks/doors, sailors, the
+  vampire, people, four-legged animals, balls/heads, posts/logs and blocks.
+  It is a word library, not an AI; Claude does the rest with commands.
+- **Parts** (Paint → Parts…, or `region.part/box/sphere/bones`): name a part
+  ("lid", "face") and paint or sculpt it in one go:
+  `paint.preset("lid", "rusty_iron")`, `sculpt.region("lid", "flatten")`.
+  A skinned figure's body parts (head, hands, torso, legs, feet…) work as
+  regions without naming them.
+- **Mood** (Paint → Wear…, or `paint.mood("waterlogged and rotten")`): swaps
+  materials and adds wear from words like waterlogged, rotten, old, muddy,
+  rusty, scuffed, broken.
+- **Rig suggestion** (`bones.suggest()`): picks the skeleton for the shape,
+  fits it and auto-skins.
+
+The in-app "Ask Claude" box with your own API key (an optional later step in
+the plan) is not built.
+
 ## The command layer
 
 Every button calls a command, and scripts or Claude call the same ones. In the
@@ -129,12 +177,16 @@ clay.run('undo', { count: 2 })
 await clay.run('export')                                // { fileName, data, triangles }
 ```
 
-Shapes: `crate`, `cube`, `sphere`, `cylinder`, `plank`, `figure`. Tools: `add`, `carve`,
+Shapes: `crate`, `cube`, `sphere`, `cylinder`, `plank`, `figure`, `animal`. Tools: `add`, `carve`,
 `smooth`, `grab`, `flatten`, `pinch`. Paint commands: `paint.brush`,
 `paint.soften`, `paint.fill`, `paint.all`, `paint.preset`, `paint.wear`,
 `paint.pick`, `paint.recipe`, `paint.materials`. Bones commands: `bones.template`,
 `bones.list`, `bones.move`, `bones.fit`, `bones.autoskin`, `bones.paint`,
-`bones.weights`, `bones.pose`, `bones.rest`. Budgets: `prop` (3,000 triangles),
+`bones.weights`, `bones.pose`, `bones.rest`, `bones.suggest`. Parts: `region.part`,
+`region.box`, `region.sphere`, `region.bones`, `region.delete`, `region.list`,
+`paint.region`, `paint.swap`, `sculpt.region`. Words: `make`, `paint.mood`.
+Seeing: `screenshot`, `describe`. `export(budget="character")` overrides the
+project budget for one export. Budgets: `prop` (3,000 triangles),
 `character` (10,000), `hero` (25,000).
 
 A project is a list of steps. Strokes are stored as their path, radius and
@@ -145,6 +197,10 @@ file is small and readable and the history survives closing the app.
 
 ```
 src/core/   command layer (clay.ts), scripts, project file, engine (model.ts), .glb export, autosave
+src/core/regions.ts  named parts: masks, region sculpting
+src/core/suggest.ts  make-from-words, moods, rig suggestion (a word library)
+src/core/bridge.ts   the browser end of the MCP connection
+public/clay-mcp.mjs  the MCP server (stdio for Claude, localhost HTTP for Clay)
 src/core/rig.ts  skeleton templates, auto-skin, fix-up brush, joint fitting, pose test (two-bone IK)
 src/core/mesh/  starting meshes (surface nets for the figure), the sculpt mesh (spatial grid, undo deltas, vertex paint), brushes, paint
 src/view/   three.js viewport and the touch camera

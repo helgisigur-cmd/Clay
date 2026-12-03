@@ -5,6 +5,7 @@ import { MeshoptSimplifier } from 'meshoptimizer';
 import { presetName } from './mesh/paint';
 import type { SculptMesh } from './mesh/SculptMesh';
 import type { Model } from './model';
+import { topFour, type Rig } from './rig';
 import { slugify } from './project';
 
 export interface GlbFile {
@@ -14,6 +15,10 @@ export interface GlbFile {
   triangles: number;
   /** Triangles in the sculpt before simplifying. */
   sculptTriangles: number;
+  /** Bones in the file (0 without a skeleton). */
+  bones: number;
+  /** Things worth knowing about the file. */
+  notes: string[];
 }
 
 /** Edges sharper than this stay sharp in the game; softer ones are smoothed. */
@@ -31,7 +36,9 @@ export async function exportGlb(model: Model, projectName: string, budgetTriangl
   const name = slugify(projectName);
   const mesh = model.mesh;
 
-  const { geometry, groups } = await simplify(mesh, budgetTriangles);
+  const rig = model.rig;
+  const skin = rig?.weights ? rig : null;
+  const { geometry, groups } = await simplify(mesh, budgetTriangles, skin);
   const triangles = geometry.index!.count / 3;
 
   const materials = groups.map((g) => new THREE.MeshStandardMaterial({
@@ -42,18 +49,49 @@ export async function exportGlb(model: Model, projectName: string, budgetTriangl
     roughness: g.roughness,
     metalness: g.metalness,
   }));
-  const object = new THREE.Mesh(geometry, materials.length === 1 ? materials[0] : materials);
-  object.name = name;
+  const material = materials.length === 1 ? materials[0] : materials;
   const scene = new THREE.Scene();
   scene.name = name;
-  scene.add(object);
+  const notes: string[] = [];
+  let bones = 0;
+  if (skin) {
+    // A skinned mesh and its skeleton. Every bone rests unrotated at its joint.
+    const boneObjects = skin.names.map((n) => {
+      const bone = new THREE.Bone();
+      bone.name = n;
+      return bone;
+    });
+    const J = skin.joints;
+    boneObjects.forEach((bone, b) => {
+      const p = skin.parents[b];
+      const base = p >= 0 ? [J[p * 3], J[p * 3 + 1], J[p * 3 + 2]] : [0, 0, 0];
+      bone.position.set(J[b * 3] - base[0], J[b * 3 + 1] - base[1], J[b * 3 + 2] - base[2]);
+      if (p >= 0) boneObjects[p].add(bone);
+    });
+    const skinned = new THREE.SkinnedMesh(geometry, material);
+    skinned.name = name;
+    const armature = new THREE.Group();
+    armature.name = 'Armature';
+    for (let b = 0; b < boneObjects.length; b++) if (skin.parents[b] < 0) armature.add(boneObjects[b]);
+    armature.add(skinned);
+    scene.add(armature);
+    scene.updateMatrixWorld(true);
+    skinned.bind(new THREE.Skeleton(boneObjects));
+    bones = boneObjects.length;
+    if (skin.stale) notes.push('Joints were moved after auto-skin; run auto-skin again if bends look wrong.');
+  } else {
+    const object = new THREE.Mesh(geometry, material);
+    object.name = name;
+    scene.add(object);
+    if (rig) notes.push('The bones are not in the file yet: run auto-skin first.');
+  }
 
   const exporter = new GLTFExporter();
   const result = await exporter.parseAsync(scene, { binary: true, onlyVisible: true });
   geometry.dispose();
   for (const m of materials) m.dispose();
   if (!(result instanceof ArrayBuffer)) throw new Error('The exporter did not produce a .glb file.');
-  return { fileName: `${name}.glb`, data: result, triangles, sculptTriangles: mesh.triangleCount };
+  return { fileName: `${name}.glb`, data: result, triangles, sculptTriangles: mesh.triangleCount, bones, notes };
 }
 
 interface MaterialGroup {
@@ -69,8 +107,9 @@ const COLOR_WEIGHT = 0.5;
  * Reduce to at most `budget` triangles, keeping the shape and the paint, then
  * give it game-style normals. Triangles are grouped by material.
  */
-async function simplify(mesh: SculptMesh, budget: number): Promise<{ geometry: THREE.BufferGeometry; groups: MaterialGroup[] }> {
+async function simplify(mesh: SculptMesh, budget: number, rig: Rig | null): Promise<{ geometry: THREE.BufferGeometry; groups: MaterialGroup[] }> {
   const { positions, index, colors, surface, matIds } = mesh;
+  const skin = rig ? topFour(rig, mesh.vertexCount) : null;
   let outIndex = index;
   if (index.length / 3 > budget) {
     await MeshoptSimplifier.ready;
@@ -93,6 +132,8 @@ async function simplify(mesh: SculptMesh, budget: number): Promise<{ geometry: T
   const remap = new Map<number, number>();
   const pos: number[] = [];
   const col: number[] = [];
+  const joints: number[] = [];
+  const weights: number[] = [];
   const idx = new Uint32Array(outIndex.length);
   const groups: (MaterialGroup & { start: number; count: number })[] = [];
   let o = 0;
@@ -111,6 +152,12 @@ async function simplify(mesh: SculptMesh, budget: number): Promise<{ geometry: T
         remap.set(v, n);
         pos.push(positions[v * 3], positions[v * 3 + 1], positions[v * 3 + 2]);
         col.push(colors[v * 3], colors[v * 3 + 1], colors[v * 3 + 2]);
+        if (skin) {
+          for (let k = 0; k < 4; k++) {
+            joints.push(skin.joints[v * 4 + k]);
+            weights.push(skin.weights[v * 4 + k]);
+          }
+        }
       }
       idx[o++] = n;
       g.roughness += surface[v * 2];
@@ -126,6 +173,10 @@ async function simplify(mesh: SculptMesh, budget: number): Promise<{ geometry: T
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   geometry.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  if (skin) {
+    geometry.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(joints, 4));
+    geometry.setAttribute('skinWeight', new THREE.Float32BufferAttribute(weights, 4));
+  }
   geometry.setIndex(new THREE.BufferAttribute(idx, 1));
   // Split normals along sharp edges (crate corners), smooth elsewhere (a rock).
   const creased = toCreasedNormals(geometry, CREASE_ANGLE);

@@ -2,14 +2,25 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type { Clay } from '../core/clay';
 import type { Tool } from '../core/mesh/brushes';
+import { BonesView } from './BonesView';
 import { TouchCamera } from './TouchCamera';
 
 /** Paint tools in the interface: brush and soften are strokes; fill and pick are taps. */
 export type PaintToolId = 'brush' | 'fill' | 'pick' | 'soften';
 export const PAINT_TOOL_IDS: PaintToolId[] = ['brush', 'fill', 'pick', 'soften'];
 
+/** Bones tools: drag joint handles, bend the model to test the skin, or fix the skin with a brush. */
+export type BoneToolId = 'joints' | 'pose' | 'fixup';
+export const BONE_TOOL_IDS: BoneToolId[] = ['joints', 'pose', 'fixup'];
+
 export interface BrushSettings {
-  mode: 'sculpt' | 'paint';
+  mode: 'sculpt' | 'paint' | 'bones';
+  boneTool: BoneToolId;
+  /** The chosen bone (handles, heat view and fix-up brush). */
+  bone: string;
+  /** Fix-up brush: true makes the area follow the bone more, false less. */
+  weightAdd: boolean;
+  weightStrength: number;
   tool: Tool;
   paintTool: PaintToolId;
   /** "#rrggbb" or a preset name. */
@@ -40,7 +51,9 @@ const PICK_REFRESH_MS = 40;
  */
 export class Viewport {
   readonly renderer: THREE.WebGLRenderer;
-  brush: BrushSettings = { ...DEFAULT_BRUSH };
+  private _brush: BrushSettings = { ...DEFAULT_BRUSH };
+  /** A joint handle was tapped. */
+  onSelectBone: ((name: string) => void) | null = null;
   /** Called when a pen is first seen, so the interface can offer stylus-only mode. */
   onPenSeen: (() => void) | null = null;
   /** The eyedropper picked this colour (and material) off the model. */
@@ -52,6 +65,9 @@ export class Viewport {
   private camera = new THREE.PerspectiveCamera(40, 1, 0.01, 100);
   private controls: TouchCamera;
   private mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+  private bones: BonesView;
+  /** A joint handle being dragged (joints tool) or a limb being bent (pose tool). */
+  private drag: { bone: number; twin: number; plane: THREE.Plane; kind: 'joint' | 'pose'; to: THREE.Vector3 | null } | null = null;
   private cursor: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial>;
   private raycaster = new THREE.Raycaster();
   private frameRequested = false;
@@ -100,6 +116,8 @@ export class Viewport {
     // Sculpting moves the surface past its original bounds.
     this.mesh.frustumCulled = false;
     this.scene.add(this.mesh);
+    this.bones = new BonesView(this.mesh.material);
+    this.scene.add(this.bones.posed, this.bones.heat, this.bones.group);
 
     this.cursor = new THREE.Mesh(
       new THREE.RingGeometry(0.92, 1, 64),
@@ -131,6 +149,19 @@ export class Viewport {
     });
   }
 
+  get brush(): BrushSettings {
+    return this._brush;
+  }
+
+  set brush(b: BrushSettings) {
+    const before = this._brush;
+    this._brush = b;
+    if (before.mode !== b.mode || before.boneTool !== b.boneTool || before.bone !== b.bone) {
+      this.refreshBones();
+      this.requestFrame();
+    }
+  }
+
   /** Centre the camera on the model. */
   frameModel(): void {
     const box = this.clay.model.mesh?.bounds() ?? new THREE.Box3(new THREE.Vector3(-0.5, 0, -0.5), new THREE.Vector3(0.5, 1, 0.5));
@@ -141,6 +172,7 @@ export class Viewport {
     this.unsubscribe();
     this.resizeObserver.disconnect();
     this.controls.dispose();
+    this.bones.dispose();
     this.mesh.material.dispose();
     this.cursor.geometry.dispose();
     this.cursor.material.dispose();
@@ -155,6 +187,7 @@ export class Viewport {
     if (this.brush.stylusOnly && e.pointerType === 'touch') return false;
     const mesh = this.clay.model.mesh;
     if (!mesh) return false;
+    if (this.brush.mode === 'bones') return this.bonesStart(e);
     const hit = this.pick(e, 0);
     if (!hit) return false;
 
@@ -195,7 +228,131 @@ export class Viewport {
     return true;
   }
 
+  /** Bones workspace: grab a joint handle, bend a limb, or start a fix-up stroke. */
+  private bonesStart(e: PointerEvent): boolean {
+    const rig = this.clay.model.rig;
+    if (!rig) return false;
+    const b = this.bones.pickHandle(this.camera, this.ndc(e), { w: this.container.clientWidth, h: this.container.clientHeight }, rig);
+    const tool = this.brush.boneTool;
+    if (b >= 0) {
+      this.onSelectBone?.(rig.names[b]);
+      if (tool === 'fixup') return true;
+      if (tool === 'pose' && !rig.weights) {
+        this.onError?.('Tap Auto-skin first, so the model follows the bones.');
+        return true;
+      }
+      const at = this.bones.jointShown(b);
+      const twinName = rig.names[b].startsWith('Left') ? 'Right' + rig.names[b].slice(4) : rig.names[b].startsWith('Right') ? 'Left' + rig.names[b].slice(5) : '';
+      this.drag = {
+        bone: b,
+        twin: twinName ? rig.names.indexOf(twinName) : -1,
+        plane: new THREE.Plane().setFromNormalAndCoplanarPoint(this.camera.getWorldDirection(new THREE.Vector3()), at),
+        kind: tool === 'pose' ? 'pose' : 'joint',
+        to: null,
+      };
+      return true;
+    }
+    if (tool !== 'fixup') return false;
+    if (!rig.weights) {
+      this.onError?.('Tap Auto-skin first; then the brush fixes what it got wrong.');
+      return false;
+    }
+    const hit = this.pick(e, 0);
+    if (!hit) return false;
+    const radius = this.worldRadius(hit.point);
+    this.stroke = { started: performance.now(), radius, tool: 'smooth', grabPlane: null };
+    try {
+      this.clay.beginWeightStroke(this.brush.bone, this.brush.weightAdd, radius, this.brush.weightStrength);
+    } catch (err) {
+      this.stroke = null;
+      this.onError?.(err instanceof Error ? err.message : String(err));
+      return false;
+    }
+    this.clay.strokePoint([hit.point.x, hit.point.y, hit.point.z, pressureOf(e)]);
+    this.showCursor(hit, radius);
+    this.refreshBones();
+    this.afterDab();
+    return true;
+  }
+
+  private dragMove(e: PointerEvent): void {
+    const d = this.drag!;
+    const p = this.rayFrom(e).intersectPlane(d.plane, new THREE.Vector3());
+    if (!p) return;
+    d.to = p;
+    if (d.kind === 'pose') {
+      try {
+        this.clay.run('bones.pose', { bone: this.clay.model.rig!.names[d.bone], to: [p.x, p.y, p.z] });
+      } catch (err) {
+        this.onError?.(err instanceof Error ? err.message : String(err));
+        this.drag = null;
+      }
+      return;
+    }
+    this.refreshBones();
+    this.requestFrame();
+  }
+
+  private dragEnd(cancel: boolean): void {
+    const d = this.drag!;
+    this.drag = null;
+    if (d.kind === 'joint' && d.to && !cancel) {
+      const rig = this.clay.model.rig!;
+      try {
+        this.clay.run('bones.move', { bone: rig.names[d.bone], to: [d.to.x, d.to.y, d.to.z], mirror: this.clay.project.settings.symmetry });
+      } catch (err) {
+        this.onError?.(err instanceof Error ? err.message : String(err));
+      }
+    }
+    this.refreshBones();
+    this.requestFrame();
+  }
+
+  /** Where a joint's handle is on screen (client pixels), for tests and guided tours. */
+  jointOnScreen(name: string): { x: number; y: number } | null {
+    const rig = this.clay.model.rig;
+    const b = rig ? rig.names.indexOf(name) : -1;
+    if (b < 0) return null;
+    this.refreshBones();
+    const s = this.bones.jointShown(b).project(this.camera);
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    return { x: rect.left + ((s.x + 1) / 2) * rect.width, y: rect.top + ((1 - s.y) / 2) * rect.height };
+  }
+
+  private ndc(e: { clientX: number; clientY: number }): THREE.Vector2 {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    return new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
+  }
+
+  /** Bring the skeleton, pose and heat view up to date with the model and the chosen tool. */
+  private refreshBones(): void {
+    const { rig, geometry, mesh } = this.clay.model;
+    const bonesMode = this._brush.mode === 'bones';
+    this.bones.setSource(geometry);
+    const fixup = bonesMode && this._brush.boneTool === 'fixup';
+    const posed = bonesMode && !fixup ? this.clay.posedPositions() : null;
+    this.bones.showPose(posed);
+    this.bones.showHeat(rig, this._brush.bone, fixup);
+    this.mesh.visible = !!geometry && !this.bones.posed.visible && !this.bones.heat.visible;
+    let override: Map<number, THREE.Vector3> | undefined;
+    const d = this.drag;
+    if (d?.kind === 'joint' && d.to) {
+      override = new Map([[d.bone, d.to]]);
+      if (this.clay.project.settings.symmetry) {
+        if (d.twin >= 0) override.set(d.twin, new THREE.Vector3(-d.to.x, d.to.y, d.to.z));
+        else override.set(d.bone, new THREE.Vector3(0, d.to.y, d.to.z));
+      }
+    }
+    const box = mesh?.bounds();
+    const size = box ? box.max.distanceTo(box.min) : 1;
+    this.bones.update(bonesMode ? rig : null, fixup ? new Map() : this.clay.pose, this._brush.bone, size, override);
+  }
+
   private strokeMove(e: PointerEvent): void {
+    if (this.drag) {
+      this.dragMove(e);
+      return;
+    }
     if (this.tap) return;
     const s = this.stroke;
     if (!s) return;
@@ -218,6 +375,10 @@ export class Viewport {
   }
 
   private strokeEnd(): void {
+    if (this.drag) {
+      this.dragEnd(false);
+      return;
+    }
     if (this.tap) {
       const tap = this.tap;
       this.tap = null;
@@ -230,6 +391,7 @@ export class Viewport {
     this.stroke = null;
     this.cursor.visible = false;
     this.clay.endStroke();
+    this.refreshBones();
     this.afterDab();
   }
 
@@ -244,6 +406,10 @@ export class Viewport {
   }
 
   private strokeInterrupt(): void {
+    if (this.drag) {
+      this.dragEnd(true);
+      return;
+    }
     if (this.tap) {
       // A second finger: it was a camera gesture, not a tap.
       this.tap = null;
@@ -257,6 +423,7 @@ export class Viewport {
     this.cursor.visible = false;
     if (quick) this.clay.cancelStroke();
     else this.clay.endStroke();
+    this.refreshBones();
     this.afterDab();
   }
 
@@ -269,6 +436,7 @@ export class Viewport {
       return;
     }
     if (e.pointerType === 'pen') this.notePen();
+    if (this.brush.mode === 'bones' && this.brush.boneTool !== 'fixup') return;
     const hit = this.pick(e, 120);
     const tapTool = this.brush.mode === 'paint' && (this.brush.paintTool === 'fill' || this.brush.paintTool === 'pick');
     if (hit) this.showCursor(hit, this.worldRadius(hit.point) * (tapTool ? 0.35 : 1));
@@ -283,6 +451,7 @@ export class Viewport {
   }
 
   private afterDab(): void {
+    if (this.stroke && this._brush.mode === 'bones') this.bones.showHeat(this.clay.model.rig, this._brush.bone, true);
     this.requestFrame();
   }
 
@@ -323,6 +492,7 @@ export class Viewport {
     const { geometry } = this.clay.model;
     if (this.mesh.geometry !== geometry) this.mesh.geometry = geometry ?? new THREE.BufferGeometry();
     this.mesh.visible = !!geometry;
+    this.refreshBones();
     if (reframe) this.frameModel();
     this.requestFrame();
   }
@@ -349,6 +519,10 @@ export class Viewport {
 
 export const DEFAULT_BRUSH: BrushSettings = {
   mode: 'sculpt',
+  boneTool: 'joints',
+  bone: 'LeftLowerArm',
+  weightAdd: true,
+  weightStrength: 0.5,
   tool: 'add',
   paintTool: 'brush',
   paint: 'wet_wood',

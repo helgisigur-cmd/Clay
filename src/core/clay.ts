@@ -6,6 +6,10 @@ import {
   pickPaint, presetName, type PaintStroke, type PaintTarget, type PaintTool, type PresetName, type Recipe,
 } from './mesh/paint';
 import { DETAILS, Engine, StepError, type Detail, type Model, type UndoRecord } from './model';
+import {
+  TEMPLATE_LABELS, TEMPLATE_NAMES, boneIndex, isTemplateName, jointOf, mirrorName, reachFor, skinPositions, tailOf,
+  type Pose, type Rig, type WeightStroke,
+} from './rig';
 import { FILE_EXTENSION, isRecord, newProject, parseProject, serializeProject, slugify } from './project';
 import { SHAPES, SHAPE_NAMES, isShapeName } from './shapes';
 import { BUDGET_TRIANGLES, type Budget, type ClayProject, type Step, type Vec3 } from './types';
@@ -29,7 +33,7 @@ export interface CommandDef {
 
 export class CommandError extends Error {}
 
-export type ChangeReason = 'step' | 'undo' | 'redo' | 'settings' | 'open';
+export type ChangeReason = 'step' | 'undo' | 'redo' | 'settings' | 'open' | 'pose';
 type Listener = (reason: ChangeReason) => void;
 
 export interface ClayOptions {
@@ -47,7 +51,14 @@ export class Clay {
   private records: (UndoRecord | null)[] = [];
   private redoStack: Step[] = [];
   private listeners = new Set<Listener>();
-  private live: { kind: 'sculpt'; stroke: Stroke } | { kind: 'paint'; stroke: PaintStroke } | null = null;
+  private live:
+    | { kind: 'sculpt'; stroke: Stroke }
+    | { kind: 'paint'; stroke: PaintStroke }
+    | { kind: 'weights'; stroke: WeightStroke }
+    | null = null;
+  /** Pose test: how the bones are bent right now. Never saved; any change to the bones resets it. */
+  private _pose: Pose = new Map();
+  private poseRig: Rig | null = null;
 
   constructor(project: ClayProject = newProject(), options: ClayOptions = {}) {
     this.maxTriangles = options.maxTriangles ?? 500_000;
@@ -125,6 +136,35 @@ export class Clay {
     this.live = { kind: 'paint', stroke };
   }
 
+  /** Start a live fix-up stroke: make the area under the brush follow `bone` more (add) or less. */
+  beginWeightStroke(bone: string, add: boolean, radius: number, strength: number): void {
+    if (this.live) this.cancelStroke();
+    const stroke = this.engine.beginWeightStroke({ bone, add, radius, strength, symmetry: this._project.settings.symmetry, snap: false });
+    this.live = { kind: 'weights', stroke };
+  }
+
+  /** The current pose test (empty when the model is at rest). */
+  get pose(): Pose {
+    if (this.poseRig !== this.engine.model.rig) {
+      this._pose = new Map();
+      this.poseRig = this.engine.model.rig;
+    }
+    return this._pose;
+  }
+
+  setPose(pose: Pose): void {
+    this.pose;
+    this._pose = pose;
+    for (const l of this.listeners) l('pose');
+  }
+
+  /** Where every point of the model is in the current pose, or null at rest. */
+  posedPositions(): Float32Array | null {
+    const { mesh, rig } = this.engine.model;
+    if (!mesh || !rig?.weights || this.pose.size === 0) return null;
+    return skinPositions(mesh, rig, this.pose);
+  }
+
   strokePoint(point: PathPoint): void {
     this.live?.stroke.addPoint(point);
   }
@@ -137,6 +177,16 @@ export class Clay {
     const live = this.live;
     if (!live) return;
     this.live = null;
+    if (live.kind === 'weights') {
+      const delta = live.stroke.end();
+      if (live.stroke.path.length === 0) return;
+      const o = live.stroke.options;
+      this.record(
+        { cmd: 'bones.paint', args: { path: live.stroke.path, bone: o.bone, mode: o.add ? 'add' : 'remove', radius: o.radius, strength: o.strength, symmetry: o.symmetry, snap: false } },
+        { kind: 'weights', delta, bytes: delta.indices.byteLength + delta.old.byteLength },
+      );
+      return;
+    }
     if (live.kind === 'paint') {
       const delta = live.stroke.end();
       if (live.stroke.path.length === 0) return;
@@ -616,6 +666,154 @@ const list: CommandDef[] = [
     },
   },
   {
+    name: 'bones.template',
+    summary:
+      'Give the model a skeleton from a template, placed inside its box: human (Godot humanoid names, so Mixamo and library ' +
+      'animations retarget), animal (four legs and a tail), prop (Root plus a Lid hinged at the back top), or none to remove the bones.',
+    usage: 'bones.template("human")',
+    params: ['template'],
+    run(clay, args) {
+      const cmd = 'bones.template';
+      unknownKeys(cmd, args, ['template']);
+      requireModel(clay, cmd);
+      if (args.template !== 'none' && !isTemplateName(args.template)) {
+        throw new CommandError(`${cmd}: "template" must be one of ${TEMPLATE_NAMES.join(', ')} or none.`);
+      }
+      clay.pushStep({ cmd, args: { template: args.template } });
+      return boneList(clay);
+    },
+  },
+  {
+    name: 'bones.list',
+    summary: 'List the bones: name, parent, joint position and where the bone ends.',
+    usage: 'bones.list()',
+    params: [],
+    run(clay, args) {
+      unknownKeys('bones.list', args, []);
+      return boneList(clay);
+    },
+  },
+  {
+    name: 'bones.move',
+    summary: 'Move a joint to [x, y, z] (metres). mirror (default: the symmetry setting) moves the other side\'s joint too and keeps middle joints on x = 0.',
+    usage: 'bones.move("LeftLowerArm", [0.47, 1.4, -0.03])',
+    params: ['bone', 'to', 'mirror'],
+    run(clay, args) {
+      const cmd = 'bones.move';
+      unknownKeys(cmd, args, ['bone', 'to', 'mirror']);
+      const bone = requiredString(cmd, args, 'bone');
+      const to = requiredPoint(cmd, args, 'to').map((v) => quantize(v));
+      const mirror = optionalBoolean(cmd, args, 'mirror', clay.project.settings.symmetry);
+      clay.pushStep({ cmd, args: { bone, to, mirror } });
+      return { ok: true, ...(clay.model.rig?.weights ? { note: 'Joints moved: run bones.autoskin() again so the skin follows.' } : {}) };
+    },
+  },
+  {
+    name: 'bones.fit',
+    summary: 'Rig suggestion: slide every joint to the middle of the body part around it (left and right stay mirror images).',
+    usage: 'bones.fit()',
+    params: [],
+    run(clay, args) {
+      unknownKeys('bones.fit', args, []);
+      clay.pushStep({ cmd: 'bones.fit', args: {} });
+      return boneList(clay);
+    },
+  },
+  {
+    name: 'bones.autoskin',
+    summary:
+      'Work out how much each bone moves each part of the model (by distance, never across the middle, then smoothed). ' +
+      'Adds a "before auto-skin" checkpoint first.',
+    usage: 'bones.autoskin()',
+    params: [],
+    run(clay, args) {
+      const cmd = 'bones.autoskin';
+      unknownKeys(cmd, args, []);
+      if (!clay.model.rig) throw new CommandError(`${cmd}: the model has no bones yet. Pick a template first, e.g. bones.template("human").`);
+      clay.run('checkpoint', { label: 'before auto-skin' });
+      clay.pushStep({ cmd, args: {} });
+      return { ok: true, bones: clay.model.rig.names.length };
+    },
+  },
+  {
+    name: 'bones.paint',
+    summary:
+      'Fix-up brush: make the part under a path follow a bone more (mode "add") or less ("remove"). ' +
+      'With symmetry the mirrored bone gets the same on the other side.',
+    usage: 'bones.paint([[0.4, 1.4, 0.05], [0.5, 1.4, 0.05]], "LeftLowerArm", "add", radius=0.05, strength=0.5)',
+    params: ['path', 'bone', 'mode', 'radius', 'strength', 'symmetry'],
+    run(clay, args) {
+      const cmd = 'bones.paint';
+      unknownKeys(cmd, args, ['path', 'bone', 'mode', 'radius', 'strength', 'symmetry']);
+      requireModel(clay, cmd);
+      const mode = args.mode ?? 'add';
+      if (mode !== 'add' && mode !== 'remove') throw new CommandError(`${cmd}: "mode" must be "add" or "remove".`);
+      clay.pushStep({
+        cmd,
+        args: {
+          path: requiredPath(cmd, args),
+          bone: requiredString(cmd, args, 'bone'),
+          mode,
+          radius: optionalNumber(cmd, args, 'radius', defaultRadius(clay) * 2, 0.001, 10),
+          strength: optionalNumber(cmd, args, 'strength', 0.5, 0, 1),
+          symmetry: optionalBoolean(cmd, args, 'symmetry', clay.project.settings.symmetry),
+          snap: true,
+        },
+      });
+      return { ok: true };
+    },
+  },
+  {
+    name: 'bones.weights',
+    summary: 'Which bones move the point of the model nearest "at", and how much (0..1).',
+    usage: 'bones.weights([0.3, 1.4, 0])',
+    params: ['at'],
+    run(clay, args) {
+      const cmd = 'bones.weights';
+      unknownKeys(cmd, args, ['at']);
+      const mesh = requireModel(clay, cmd);
+      const rig = clay.model.rig;
+      if (!rig?.weights) throw new CommandError(`${cmd}: run bones.autoskin() first.`);
+      const v = mesh.nearestVertex(requiredPoint(cmd, args, 'at'));
+      const B = rig.names.length;
+      return rig.names
+        .map((bone, b) => ({ bone, weight: round(rig.weights![v * B + b]) }))
+        .filter((w) => w.weight > 0)
+        .sort((a, b) => b.weight - a.weight);
+    },
+  },
+  {
+    name: 'bones.pose',
+    summary:
+      'Pose test (not saved, not exported): move a bone\'s joint towards [x, y, z]. A hand or foot bends the whole arm or leg ' +
+      '(elbows bend back, knees forward); other bones turn their parent to point there.',
+    usage: 'bones.pose("LeftHand", [0.5, 1.0, 0.3])',
+    params: ['bone', 'to'],
+    run(clay, args) {
+      const cmd = 'bones.pose';
+      unknownKeys(cmd, args, ['bone', 'to']);
+      const rig = clay.model.rig;
+      if (!rig) throw new CommandError(`${cmd}: the model has no bones yet.`);
+      if (!rig.weights) throw new CommandError(`${cmd}: run bones.autoskin() first, so the model follows the bones.`);
+      const bone = requiredString(cmd, args, 'bone');
+      const b = boneIndex(rig, bone);
+      if (b < 0) throw new CommandError(`${cmd}: there is no bone called "${bone}".`);
+      clay.setPose(reachFor(rig, clay.pose, b, new THREE.Vector3(...requiredPoint(cmd, args, 'to'))));
+      return { ok: true };
+    },
+  },
+  {
+    name: 'bones.rest',
+    summary: 'End the pose test: put every bone back to rest.',
+    usage: 'bones.rest()',
+    params: [],
+    run(clay, args) {
+      unknownKeys('bones.rest', args, []);
+      clay.setPose(new Map());
+      return { ok: true };
+    },
+  },
+  {
     name: 'symmetry',
     summary: 'Turn mirror symmetry across x = 0 on or off for new strokes.',
     usage: 'symmetry(true)',
@@ -776,6 +974,26 @@ const list: CommandDef[] = [
 
 export const COMMANDS = new Map(list.map((c) => [c.name, c]));
 
+function boneList(clay: Clay): { template: string | null; skinned: boolean; bones: { name: string; parent: string | null; joint: number[]; tail: number[] }[] } {
+  const rig = clay.model.rig;
+  if (!rig) return { template: null, skinned: false, bones: [] };
+  return {
+    template: rig.template,
+    skinned: !!rig.weights,
+    bones: rig.names.map((name, b) => ({
+      name,
+      parent: rig.parents[b] >= 0 ? rig.names[rig.parents[b]] : null,
+      joint: roundVec(jointOf(rig, b)),
+      tail: roundVec(tailOf(rig, b)),
+    })),
+  };
+}
+
+/** The bone on the other side (LeftHand ↔ RightHand), or the bone itself. */
+export function twinBone(name: string): string {
+  return mirrorName(name) ?? name;
+}
+
 export interface Description {
   name: string;
   shape: string | null;
@@ -790,6 +1008,8 @@ export interface Description {
   game_ready: 'green' | 'empty';
   /** Share of the surface painted with each material, largest first. */
   materials: { material: PresetName; share: number }[];
+  /** The skeleton: template, number of bones and whether the skin is set up. */
+  bones: { template: string; count: number; skin: 'none' | 'ready' | 'stale' } | null;
   steps: number;
   text: string;
 }
@@ -813,11 +1033,17 @@ export function describe(clay: Clay): Description {
   const painted = materials.length
     ? ` Painted with ${materials.map((m) => `${m.material} ${Math.round(m.share * 100)}%`).join(', ')}.`
     : '';
+  const rig = model.rig;
+  const bones = rig ? { template: rig.template, count: rig.names.length, skin: (!rig.weights ? 'none' : rig.stale ? 'stale' : 'ready') as 'none' | 'ready' | 'stale' } : null;
+  const boneText = bones
+    ? ` Bones: ${TEMPLATE_LABELS[bones.template as keyof typeof TEMPLATE_LABELS].toLowerCase()} template, ${bones.count} bones, ` +
+      (bones.skin === 'none' ? 'not skinned yet.' : bones.skin === 'stale' ? 'joints moved since auto-skin.' : 'skinned.')
+    : '';
   const text = model.shape && size && box
     ? `"${project.name}": started from a ${model.shape}; now ${size.map((n) => n.toFixed(2)).join(' × ')} m (w × h × d), ` +
       `x ${round(box.min.x)}..${round(box.max.x)}, y ${round(box.min.y)}..${round(box.max.y)}, z ${round(box.min.z)}..${round(box.max.z)}. ` +
       `${model.triangles.toLocaleString('en')} triangles at ${model.detail} detail; exports at ${game.toLocaleString('en')} ` +
-      `for a ${project.settings.budget} budget.${painted} Symmetry ${project.settings.symmetry ? 'on' : 'off'}. ${project.steps.length} steps.`
+      `for a ${project.settings.budget} budget.${painted}${boneText} Symmetry ${project.settings.symmetry ? 'on' : 'off'}. ${project.steps.length} steps.`
     : `"${project.name}": empty. Start from a shape.`;
   return {
     name: project.name,
@@ -832,6 +1058,7 @@ export function describe(clay: Clay): Description {
     game_triangles: game,
     game_ready: model.mesh ? 'green' : 'empty',
     materials,
+    bones,
     steps: project.steps.length,
     text,
   };
@@ -858,6 +1085,16 @@ export function stepLabel(step: Step): string {
       return `Whole model: ${paintLabel(step.args)}`;
     case 'paint.wear':
       return isWearEffect(step.args.effect) ? WEAR_LABELS[step.args.effect] : 'Wear';
+    case 'bones.template':
+      return isTemplateName(step.args.template) ? `Bones: ${TEMPLATE_LABELS[step.args.template].toLowerCase()}` : 'Remove bones';
+    case 'bones.move':
+      return `Move ${String(step.args.bone)}`;
+    case 'bones.fit':
+      return 'Fit joints';
+    case 'bones.autoskin':
+      return 'Auto-skin';
+    case 'bones.paint':
+      return `${step.args.mode === 'remove' ? 'Less' : 'More'} ${String(step.args.bone)}`;
     default:
       return step.cmd;
   }

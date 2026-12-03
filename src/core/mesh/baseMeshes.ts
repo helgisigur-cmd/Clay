@@ -1,4 +1,5 @@
 import type { ShapeName, Vec3 } from '../types';
+import { surfaceNets } from './surfaceNets';
 
 /**
  * Dense, watertight starting meshes for sculpting.
@@ -19,6 +20,8 @@ export interface RawMesh {
   surface?: Float32Array;
   /** Material preset id per vertex (see paint.ts). */
   matIds?: Uint8Array;
+  /** After subdivide: the two old vertices each new vertex sits between (pairs, for vertices from the old count on). */
+  parents?: Uint32Array;
 }
 
 /** About this many triangles at the Low detail level. */
@@ -35,6 +38,8 @@ export function buildBaseMesh(shape: ShapeName, size: Vec3): RawMesh {
       return sphereMesh(size);
     case 'cylinder':
       return cylinderMesh(size);
+    case 'figure':
+      return figureMesh(size);
   }
 }
 
@@ -216,4 +221,66 @@ function cylinderMesh([w, h, d]: Vec3): RawMesh {
     p[i + 2] = z * Math.sqrt(1 - (x * x) / 2) * (d / 2);
   }
   return standOnGround(mesh, h);
+}
+
+// ---- figure ---------------------------------------------------------------
+
+/** Distance from p to the segment a-b, minus radius r. */
+function capsule(px: number, py: number, pz: number, a: number[], b: number[], r: number): number {
+  const bax = b[0] - a[0], bay = b[1] - a[1], baz = b[2] - a[2];
+  const pax = px - a[0], pay = py - a[1], paz = pz - a[2];
+  const t = Math.max(0, Math.min(1, (pax * bax + pay * bay + paz * baz) / (bax * bax + bay * bay + baz * baz || 1)));
+  return Math.hypot(pax - bax * t, pay - bay * t, paz - baz * t) - r;
+}
+
+/** Smooth union, so limbs blend into the body like clay. */
+function smin(a: number, b: number, k: number): number {
+  const h = Math.max(k - Math.abs(a - b), 0) / k;
+  return Math.min(a, b) - h * h * k * 0.25;
+}
+
+/**
+ * A plain human figure standing in a T-pose, 1.75 m tall, facing +Z: the
+ * starting point for the sailor and the vampire. Its parts are rounded
+ * capsules blended together; joints sit where the Human bone template expects.
+ */
+function figureField(x: number, y: number, z: number): number {
+  const ax = Math.abs(x); // mirror-symmetric by construction
+  const k = 0.05;
+  let d = capsule(ax, y, z, [0.075, 0.99, 0], [0.085, 1.34, -0.005], 0.115); // torso, one half
+  d = smin(d, capsule(ax, y, z, [0.07, 0.9, 0], [0.075, 0.99, 0], 0.11), k); // pelvis
+  d = smin(d, capsule(ax, y, z, [0, 1.38, 0], [0, 1.5, 0.005], 0.055), k * 0.6); // neck
+  d = Math.min(d, capsule(ax, y, z, [0, 1.56, 0.015], [0, 1.65, 0.01], 0.1)); // head
+  d = smin(d, capsule(ax, y, z, [0.13, 1.4, 0], [0.47, 1.4, -0.01], 0.05), k); // upper arm
+  d = smin(d, capsule(ax, y, z, [0.47, 1.4, -0.01], [0.72, 1.4, 0], 0.042), k * 0.4); // forearm
+  d = smin(d, capsule(ax, y, z, [0.74, 1.4, 0.005], [0.81, 1.4, 0.01], 0.045), k * 0.4); // hand
+  d = smin(d, capsule(ax, y, z, [0.1, 0.9, 0], [0.1, 0.5, 0.01], 0.08), k); // thigh
+  d = smin(d, capsule(ax, y, z, [0.1, 0.5, 0.01], [0.1, 0.1, -0.01], 0.058), k * 0.4); // shin
+  d = smin(d, capsule(ax, y, z, [0.1, 0.06, -0.03], [0.1, 0.05, 0.13], 0.05), k * 0.4); // foot
+  return d;
+}
+
+function figureMesh([w, h, d]: Vec3): RawMesh {
+  const min: [number, number, number] = [-0.9, -0.05, -0.2];
+  const max: [number, number, number] = [0.9, 1.8, 0.25];
+  // Pick the grid so the figure has about LOW_DETAIL_TRIANGLES triangles.
+  let cell = 0.016;
+  let mesh = surfaceNets(figureField, min, max, cell);
+  cell *= Math.sqrt(mesh.index.length / 3 / LOW_DETAIL_TRIANGLES);
+  mesh = surfaceNets(figureField, min, max, cell);
+  // Stretch to the asked size exactly: width, height from y = 0, depth centred.
+  const p = mesh.positions;
+  let maxX = 0, minY = Infinity, maxY = -Infinity, minZ = Infinity, maxZ = -Infinity;
+  for (let i = 0; i < p.length; i += 3) {
+    maxX = Math.max(maxX, Math.abs(p[i]));
+    minY = Math.min(minY, p[i + 1]); maxY = Math.max(maxY, p[i + 1]);
+    minZ = Math.min(minZ, p[i + 2]); maxZ = Math.max(maxZ, p[i + 2]);
+  }
+  const sx = w / 2 / maxX, sy = h / (maxY - minY), sz = d / (maxZ - minZ), cz = (minZ + maxZ) / 2;
+  for (let i = 0; i < p.length; i += 3) {
+    p[i] *= sx;
+    p[i + 1] = (p[i + 1] - minY) * sy;
+    p[i + 2] = (p[i + 2] - cz) * sz;
+  }
+  return mesh;
 }

@@ -4,10 +4,12 @@ A beginner 3D asset tool for tablets and phones: sculpt, paint and rig a simple
 model, then send it straight to Godot as a `.glb`. Built as an installable web
 app (PWA) with three.js, TypeScript and Preact.
 
-**Status: Phase 2 (Paint).** Sculpt (six tools, mirror, detail levels, a
-history you can scrub, the Run Script panel) and Paint (brush, fill,
-eyedropper, soften, nine material presets, smart wear). Export simplifies to
-the game budget and keeps the paint.
+**Status: Phase 3 (Bones).** Sculpt (six tools, mirror, detail levels, a
+history you can scrub, the Run Script panel), Paint (brush, fill,
+eyedropper, soften, nine material presets, smart wear) and Bones (skeleton
+templates with Godot's humanoid bone names, joint handles, auto-skin, a pose
+test and a fix-up brush). Export simplifies to the game budget and keeps the
+paint and the skeleton.
 
 ## Run it
 
@@ -59,6 +61,18 @@ changes a preset's colours, pattern and shine for this project. **Wear…**
 has one-tap **Dirt in cracks**, **Worn edges** and **Grime from below**,
 which read the model's shape. **Whole model** paints everything at once.
 
+**Bones** (the Bones tab) gives the model a skeleton so it can move in the
+game. Pick a template — **Human** (Godot's humanoid bone names: Hips, Spine,
+LeftUpperArm, …, so Mixamo and library animations retarget), **Four-legged
+animal**, **Simple prop** (a lid on a hinge) or **None**. Clay fits the joints
+to the body; **Move joints** lets you drag the round handles (with Mirror on,
+both sides move). **Auto-skin** works out which bone moves which part (a
+"before auto-skin" checkpoint is added first). **Pose test** bends the model
+when you drag a hand or foot, to check elbows and knees; poses are never saved.
+**Fix-up** shows the chosen bone's pull as a heat map (blue none, red full) and
+paints an area to follow it more or less. The **Figure** shape is a ready
+T-pose body to start a character from.
+
 The **history slider** at the bottom scrubs back and forward through every
 step. Starting a new change from an earlier point drops the later steps.
 
@@ -67,7 +81,8 @@ step. Starting a new change from an earlier point drops the later steps.
 front facing +Z, mesh named after the project. On a tablet it opens the share sheet
 (Save to Files, a synced cloud folder); on a desktop it downloads. Put it in
 your Godot project's `assets` folder and Godot imports it. Paint goes along as
-vertex colour (`COLOR_0`), and each preset becomes its own material with its
+vertex colour (`COLOR_0`), a skinned model carries its skeleton and weights
+(`JOINTS_0`/`WEIGHTS_0`, bones resting unrotated at their joints), and each preset becomes its own material with its
 roughness and metalness (`earth_crate_wet_wood`, …). **File → Godot tips**
 has a short import checklist; if a model ever shows up white in Godot, turn on
 the material's *Vertex Color → Use as Albedo*.
@@ -114,10 +129,12 @@ clay.run('undo', { count: 2 })
 await clay.run('export')                                // { fileName, data, triangles }
 ```
 
-Shapes: `crate`, `cube`, `sphere`, `cylinder`, `plank`. Tools: `add`, `carve`,
+Shapes: `crate`, `cube`, `sphere`, `cylinder`, `plank`, `figure`. Tools: `add`, `carve`,
 `smooth`, `grab`, `flatten`, `pinch`. Paint commands: `paint.brush`,
 `paint.soften`, `paint.fill`, `paint.all`, `paint.preset`, `paint.wear`,
-`paint.pick`, `paint.recipe`, `paint.materials`. Budgets: `prop` (3,000 triangles),
+`paint.pick`, `paint.recipe`, `paint.materials`. Bones commands: `bones.template`,
+`bones.list`, `bones.move`, `bones.fit`, `bones.autoskin`, `bones.paint`,
+`bones.weights`, `bones.pose`, `bones.rest`. Budgets: `prop` (3,000 triangles),
 `character` (10,000), `hero` (25,000).
 
 A project is a list of steps. Strokes are stored as their path, radius and
@@ -128,7 +145,8 @@ file is small and readable and the history survives closing the app.
 
 ```
 src/core/   command layer (clay.ts), scripts, project file, engine (model.ts), .glb export, autosave
-src/core/mesh/  starting meshes, the sculpt mesh (spatial grid, undo deltas, vertex paint), brushes, paint
+src/core/rig.ts  skeleton templates, auto-skin, fix-up brush, joint fitting, pose test (two-bone IK)
+src/core/mesh/  starting meshes (surface nets for the figure), the sculpt mesh (spatial grid, undo deltas, vertex paint), brushes, paint
 src/view/   three.js viewport and the touch camera
 src/ui/     Preact interface, file share/download
 tests/      vitest: commands, meshes, brushes, paint, exact replay and undo, scripts, glTF validation

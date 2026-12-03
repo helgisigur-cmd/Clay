@@ -9,10 +9,11 @@ import { FILE_EXTENSION } from '../core/project';
 import { SHAPES, SHAPE_NAMES } from '../core/shapes';
 import { saveAutosave } from '../core/storage';
 import { BUDGET_TRIANGLES, type Budget } from '../core/types';
-import { DEFAULT_BRUSH, PAINT_TOOL_IDS, Viewport, type BrushSettings, type PaintToolId } from '../view/Viewport';
+import { BONE_TOOL_IDS, DEFAULT_BRUSH, PAINT_TOOL_IDS, Viewport, type BoneToolId, type BrushSettings, type PaintToolId } from '../view/Viewport';
+import { BoneSteps, TemplatePicker } from './BonesPanels';
 import { deliverFile, pickTextFile } from './files';
 import { HistoryBar } from './HistoryBar';
-import { PaintToolIcon, ShapeIcon, ToolIcon } from './icons';
+import { BoneToolIcon, PaintToolIcon, ShapeIcon, ToolIcon } from './icons';
 import { GodotTips, Palette, RecipePanel, WearPanel } from './PaintPanels';
 import { ScriptPanel } from './ScriptPanel';
 import { VSlider } from './VSlider';
@@ -20,10 +21,17 @@ import { VSlider } from './VSlider';
 type SaveState = 'saved' | 'saving' | 'failed';
 
 const WORKSPACES = [
-  { id: 'sculpt', label: 'Sculpt', note: '' },
-  { id: 'paint', label: 'Paint', note: '' },
-  { id: 'bones', label: 'Bones', note: 'Bones arrive in phase 3.' },
+  { id: 'sculpt', label: 'Sculpt' },
+  { id: 'paint', label: 'Paint' },
+  { id: 'bones', label: 'Bones' },
 ] as const;
+
+const BONE_TOOL_LABELS: Record<BoneToolId, string> = { joints: 'Move joints', pose: 'Pose test', fixup: 'Fix-up' };
+const BONE_TOOL_HINTS: Record<BoneToolId, string> = {
+  joints: 'Drag the round handles into the middle of each joint',
+  pose: 'Drag a hand or foot to bend the model and check the skin (not saved)',
+  fixup: 'Paint where the chosen bone should pull more (or less)',
+};
 
 const PAINT_TOOL_LABELS: Record<PaintToolId, string> = { brush: 'Brush', fill: 'Fill', pick: 'Pick colour', soften: 'Soften' };
 const PAINT_TOOL_HINTS: Record<PaintToolId, string> = {
@@ -33,7 +41,7 @@ const PAINT_TOOL_HINTS: Record<PaintToolId, string> = {
   soften: 'Blurs hard colour edges',
 };
 
-type PanelId = 'script' | 'wear' | 'recipe' | 'godot';
+type PanelId = 'script' | 'wear' | 'recipe' | 'godot' | 'template';
 
 const DETAIL_LABELS: Record<Detail, string> = { low: 'Low', medium: 'Med', high: 'High' };
 
@@ -55,7 +63,11 @@ function loadBrush(): BrushSettings {
     const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
     return {
       ...fallback,
-      mode: saved.mode === 'paint' ? 'paint' : 'sculpt',
+      mode: saved.mode === 'paint' || saved.mode === 'bones' ? saved.mode : 'sculpt',
+      boneTool: BONE_TOOL_IDS.includes(saved.boneTool) ? saved.boneTool : fallback.boneTool,
+      bone: typeof saved.bone === 'string' ? saved.bone : fallback.bone,
+      weightAdd: saved.weightAdd !== false,
+      weightStrength: num(saved.weightStrength, fallback.weightStrength),
       tool: TOOLS.includes(saved.tool) ? saved.tool : fallback.tool,
       paintTool: PAINT_TOOL_IDS.includes(saved.paintTool) ? saved.paintTool : fallback.paintTool,
       paint: isPresetName(saved.paint) || isHexColor(saved.paint) ? saved.paint : fallback.paint,
@@ -94,6 +106,7 @@ export function App({ clay }: { clay: Clay }) {
   const togglePanel = (id: PanelId) => setPanel((p) => (p === id ? null : id));
   const [customColor, setCustomColor] = useState(() => (isHexColor(brush.paint) ? brush.paint : '#b5643c'));
   const painting = brush.mode === 'paint';
+  const boning = brush.mode === 'bones';
 
   const showToast = (text: string, error = false) => setToast({ text, error });
 
@@ -103,12 +116,14 @@ export function App({ clay }: { clay: Clay }) {
     v.brush = brushRef.current;
     v.onPenSeen = () => setPenSeen(true);
     v.onError = (message) => showToast(message, true);
+    v.onSelectBone = (bone) => setBrush((b) => ({ ...b, bone }));
     v.onPick = ({ color, material }) => {
       setCustomColor(color);
       setBrush((b) => ({ ...b, paint: color, paintTool: 'brush' }));
       showToast(`Picked ${color}${material !== 'clay' ? ` (from ${PRESET_LABELS[material as keyof typeof PRESET_LABELS] ?? material})` : ''}. Brush is ready.`);
     };
     viewport.current = v;
+    (window as unknown as { clayViewport: Viewport }).clayViewport = v;
     return () => v.dispose();
   }, [clay]);
 
@@ -167,7 +182,9 @@ export function App({ clay }: { clay: Clay }) {
         const n = Number(e.key) - 1;
         setBrush((b) => (b.mode === 'paint'
           ? (n < PAINT_TOOL_IDS.length ? { ...b, paintTool: PAINT_TOOL_IDS[n] } : b)
-          : { ...b, tool: TOOLS[n] }));
+          : b.mode === 'bones'
+            ? (n < BONE_TOOL_IDS.length ? { ...b, boneTool: BONE_TOOL_IDS[n] } : b)
+            : { ...b, tool: TOOLS[n] }));
       } else if (e.key === '[' || e.key === ']') {
         setBrush((b) => ({ ...b, sizePx: Math.min(160, Math.max(8, b.sizePx + (e.key === ']' ? 6 : -6))) }));
       }
@@ -268,13 +285,10 @@ export function App({ clay }: { clay: Clay }) {
               key={w.id}
               class={`tab ${w.id === brush.mode ? 'active' : ''}`}
               aria-pressed={w.id === brush.mode}
-              aria-disabled={w.id === 'bones' || undefined}
               onClick={() => {
-                if (w.id === 'bones') showToast(w.note);
-                else {
-                  setBrush((b) => ({ ...b, mode: w.id }));
-                  if (w.id === 'sculpt' && (panel === 'wear' || panel === 'recipe')) setPanel(null);
-                }
+                setBrush((b) => ({ ...b, mode: w.id }));
+                if (w.id !== 'paint' && (panel === 'wear' || panel === 'recipe')) setPanel(null);
+                if (w.id !== 'bones' && panel === 'template') setPanel(null);
               }}
             >
               {w.label}
@@ -335,7 +349,7 @@ export function App({ clay }: { clay: Clay }) {
         </button>
       </header>
 
-      <aside class="toolbar" aria-label={painting ? 'Paint tools' : 'Sculpt tools'}>
+      <aside class="toolbar" aria-label={painting ? 'Paint tools' : boning ? 'Bones tools' : 'Sculpt tools'}>
         <button
           class={`tool new-shape ${shapesOpen ? 'active' : ''}`}
           aria-expanded={shapesOpen}
@@ -363,7 +377,19 @@ export function App({ clay }: { clay: Clay }) {
             <span>{PAINT_TOOL_LABELS[t]}</span>
           </button>
         ))}
-        {!painting && TOOLS.map((t, i) => (
+        {boning && BONE_TOOL_IDS.map((t, i) => (
+          <button
+            key={t}
+            class={`tool ${brush.boneTool === t ? 'active' : ''}`}
+            aria-pressed={brush.boneTool === t}
+            onClick={() => setBrush((b) => ({ ...b, boneTool: t }))}
+            title={`${BONE_TOOL_LABELS[t]}: ${BONE_TOOL_HINTS[t]} (${i + 1})`}
+          >
+            <BoneToolIcon tool={t} />
+            <span>{BONE_TOOL_LABELS[t]}</span>
+          </button>
+        ))}
+        {!painting && !boning && TOOLS.map((t, i) => (
           <button
             key={t}
             class={`tool ${brush.tool === t ? 'active' : ''}`}
@@ -378,7 +404,7 @@ export function App({ clay }: { clay: Clay }) {
       </aside>
 
       <main
-        class={`viewport ${painting ? 'painting' : ''}`}
+        class={`viewport ${painting ? 'painting' : ''} ${boning ? 'boning' : ''}`}
         ref={viewHost}
         onPointerDown={(e) => {
           if (menuOpen) setMenuOpen(false);
@@ -417,6 +443,20 @@ export function App({ clay }: { clay: Clay }) {
             : 'No model'}
         </div>
         <HistoryBar clay={clay} onError={(m) => showToast(m, true)} />
+        {boning && model.mesh && (!model.rig || panel === 'template') && !shapesOpen && (
+          <TemplatePicker
+            clay={clay}
+            act={act}
+            onClose={model.rig ? () => setPanel(null) : undefined}
+            onPicked={(t) => {
+              setPanel(null);
+              const rig = clay.model.rig;
+              if (rig && !rig.names.includes(brush.bone)) setBrush((b) => ({ ...b, bone: t === 'prop' ? 'Lid' : rig.names[1], boneTool: 'joints' }));
+              else setBrush((b) => ({ ...b, boneTool: 'joints' }));
+            }}
+          />
+        )}
+        {boning && model.mesh && <BoneSteps clay={clay} />}
         {painting && model.mesh && <Palette clay={clay} paint={brush.paint} customColor={customColor} onPaint={choosePaint} />}
         {panel === 'script' && <ScriptPanel clay={clay} onClose={() => setPanel(null)} onToast={showToast} />}
         {panel === 'wear' && <WearPanel clay={clay} act={act} onClose={() => setPanel(null)} />}
@@ -427,7 +467,9 @@ export function App({ clay }: { clay: Clay }) {
       </main>
 
       <aside class="sidebar" aria-label="Brush">
-        {painting ? (
+        {boning ? (
+          <BonesSidebar clay={clay} brush={brush} setBrush={setBrush} act={act} panel={panel} togglePanel={togglePanel} onCentre={() => viewport.current?.frameModel()} />
+        ) : painting ? (
           <>
             <div class="sliders">
               <VSlider
@@ -581,4 +623,89 @@ export function App({ clay }: { clay: Clay }) {
       )}
     </div>
   );
+}
+
+function BonesSidebar({ clay, brush, setBrush, act, panel, togglePanel, onCentre }: {
+  clay: Clay;
+  brush: BrushSettings;
+  setBrush(change: (b: BrushSettings) => BrushSettings): void;
+  act: (fn: () => unknown, success?: string) => void;
+  panel: PanelId | null;
+  togglePanel(id: PanelId): void;
+  onCentre(): void;
+}) {
+  const { rig, mesh } = clay.model;
+  const symmetry = clay.project.settings.symmetry;
+  const skinFresh = !!rig?.weights && !rig.stale;
+  return (
+    <>
+      {brush.boneTool === 'fixup' && (
+        <div class="sliders">
+          <VSlider label="Size" value={brush.sizePx} min={8} max={160} step={1} format={(v) => `${Math.round(v)}`} onChange={(v) => setBrush((b) => ({ ...b, sizePx: v }))} />
+          <VSlider
+            label="Strength"
+            value={brush.weightStrength}
+            min={0.05}
+            max={1}
+            step={0.01}
+            format={(v) => `${Math.round(v * 100)}%`}
+            onChange={(v) => setBrush((b) => ({ ...b, weightStrength: v }))}
+          />
+        </div>
+      )}
+      {rig && (
+        <label class="bone-pick">
+          <span>Bone</span>
+          <select value={brush.bone} onChange={(e) => setBrush((b) => ({ ...b, bone: (e.target as HTMLSelectElement).value }))}>
+            {!rig.names.includes(brush.bone) && <option value={brush.bone}>Tap a handle</option>}
+            {rig.names.map((n) => <option key={n} value={n}>{boneLabel(n)}</option>)}
+          </select>
+        </label>
+      )}
+      {brush.boneTool === 'fixup' && (
+        <button
+          class={`side toggle ${brush.weightAdd ? 'on' : ''}`}
+          aria-pressed={brush.weightAdd}
+          onClick={() => setBrush((b) => ({ ...b, weightAdd: !b.weightAdd }))}
+          title="More: the painted area follows the bone more. Less: it follows the bone less."
+        >
+          {brush.weightAdd ? 'Follow more' : 'Follow less'}
+        </button>
+      )}
+      <button class={`side ${panel === 'template' || !rig ? 'on' : ''}`} disabled={!mesh} onClick={() => togglePanel('template')} title="Human, four-legged animal, simple prop, or none">
+        Skeleton…
+      </button>
+      <button class="side" disabled={!rig || rig.template === 'prop'} onClick={() => act(() => clay.run('bones.fit'), 'Joints moved to the middle of each body part.')} title="Move every joint to the middle of the body part around it">
+        Fit joints
+      </button>
+      <button
+        class={`side ${rig && !skinFresh ? 'primary-side' : ''}`}
+        disabled={!rig}
+        onClick={() => act(() => clay.run('bones.autoskin'), 'Skin ready. Try Pose test: drag a hand or foot.')}
+        title="Work out which bone moves which part of the model (adds a checkpoint first)"
+      >
+        Auto-skin
+      </button>
+      {brush.boneTool === 'pose' && (
+        <button class="side" disabled={clay.pose.size === 0} onClick={() => act(() => clay.run('bones.rest'))} title="Put every bone back">
+          Reset pose
+        </button>
+      )}
+      <button
+        class={`side toggle ${symmetry ? 'on' : ''}`}
+        aria-pressed={symmetry}
+        onClick={() => act(() => clay.run('symmetry', { on: !symmetry }))}
+        title="Moving a left joint moves the right one too; the fix-up brush works on both sides"
+      >
+        Mirror {symmetry ? 'on' : 'off'}
+      </button>
+      <button class="side" onClick={onCentre} title="Centre the view on the model">Centre</button>
+    </>
+  );
+}
+
+/** "LeftLowerArm" → "Left lower arm". */
+function boneLabel(name: string): string {
+  const words = name.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase();
+  return words[0].toUpperCase() + words.slice(1);
 }

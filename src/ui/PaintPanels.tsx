@@ -167,7 +167,21 @@ export function GodotTips({ onClose }: { onClose(): void }) {
           and save it as an external file, so your changes survive the next export.
         </li>
         <li><strong>Updating the model:</strong> Send to game again with the same name and replace the old file; Godot reimports it.</li>
-        <li class="muted"><strong>Skeletons:</strong> the import settings for bones join this list when bones arrive (phase 3).</li>
+        <li>
+          <strong>Skeletons:</strong> a model with bones arrives as a <em>Skeleton3D</em> with the mesh under it. Bones need
+          auto-skin first, or they are left out of the file.
+        </li>
+        <li>
+          <strong>Ready for shared animations (characters):</strong> double-click the .glb, pick the <em>Skeleton3D</em>, and
+          under <em>Retarget</em> set <em>Bone Map</em> to a new BoneMap with the <em>SkeletonProfileHumanoid</em> profile.
+          Clay uses Godot's bone names, so every bone matches by itself (all green). Leave <em>Rest Fixer → Overwrite Axis</em> on,
+          and turn on <em>Fix Silhouette</em> if your character's arms hang down. Click <em>Reimport</em>.
+        </li>
+        <li>
+          <strong>Mixamo or library animations:</strong> import the animation file, give its skeleton the same BoneMap and profile,
+          then save its animations as an <em>AnimationLibrary</em> and add that library to your character's AnimationPlayer.
+        </li>
+        <li><strong>Crate lids and doors:</strong> the Lid bone opens on its hinge; animate its rotation in an AnimationPlayer.</li>
       </ol>
     </section>
   );

@@ -281,6 +281,7 @@ export function guideForClaude(clay: Clay): string {
     'Paths are lists of [x, y, z] points on or near the surface; Clay snaps them onto it and brushes evenly along them.',
     'Use probe() to find the surface before carving if you are unsure where it is. Every command can be undone.',
     'Paint: colours are "#rrggbb"; presets set colour and shine together. Paint the base first (paint.preset("all", ...) or paint.fill), then paint.wear effects last.',
+    'Bones: bones.template("human") then bones.fit() and bones.autoskin(); check with bones.list() and bones.weights(at=...). Left bones are on +X (the character\'s left). Joints moved after auto-skin need bones.autoskin() again.',
     '',
     'Commands:',
     ...cmds.map((c) => `- ${c.usage}\n  ${c.summary}`),

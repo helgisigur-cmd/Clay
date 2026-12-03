@@ -424,6 +424,7 @@ export class SculptMesh {
     const colors = new Float32Array(maxV * 3);
     const surface = new Float32Array(maxV * 2);
     const matIds = new Uint8Array(maxV);
+    const parents = new Uint32Array((maxV - V) * 2);
     positions.set(this.positions);
     colors.set(this.colors);
     surface.set(this.surface);
@@ -436,6 +437,8 @@ export class SculptMesh {
       if (m === undefined) {
         m = next++;
         edgeMid.set(key, m);
+        parents[(m - V) * 2] = lo;
+        parents[(m - V) * 2 + 1] = hi;
         const p = this.positions;
         positions[m * 3] = (p[lo * 3] + p[hi * 3]) / 2;
         positions[m * 3 + 1] = (p[lo * 3 + 1] + p[hi * 3 + 1]) / 2;
@@ -464,6 +467,7 @@ export class SculptMesh {
       colors: colors.slice(0, next * 3),
       surface: surface.slice(0, next * 2),
       matIds: matIds.slice(0, next),
+      parents: parents.slice(0, (next - V) * 2),
     };
   }
 

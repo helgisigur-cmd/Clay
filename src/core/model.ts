@@ -6,6 +6,10 @@ import {
   type PaintStrokeOptions, type PaintTarget, type PaintTool,
 } from './mesh/paint';
 import { SculptMesh, type Delta, type PaintDelta } from './mesh/SculptMesh';
+import {
+  WeightStroke, autoSkin, boneIndex, fitJoints, isTemplateName, makeRig, moveJoint, revertWeights, subdivideWeights,
+  type Rig, type WeightDelta, type WeightStrokeOptions,
+} from './rig';
 import { SHAPES, isShapeName } from './shapes';
 import type { ShapeName, Step, Vec3 } from './types';
 
@@ -20,12 +24,15 @@ export interface Model {
   mesh: SculptMesh | null;
   geometry: THREE.BufferGeometry | null;
   triangles: number;
+  /** Skeleton and skin weights, if the model has bones. */
+  rig: Rig | null;
 }
 
 /** How to take a step back: a list of moved vertices, or the whole previous model. */
 export type UndoRecord =
   | { kind: 'delta'; delta: Delta; bytes: number }
   | { kind: 'paint'; delta: PaintDelta; bytes: number }
+  | { kind: 'weights'; delta: WeightDelta; bytes: number }
   | { kind: 'model'; model: ModelState; bytes: number };
 
 interface ModelState {
@@ -33,9 +40,10 @@ interface ModelState {
   size: Vec3 | null;
   detail: Detail;
   mesh: SculptMesh | null;
+  rig: Rig | null;
 }
 
-const EMPTY: ModelState = { shape: null, size: null, detail: 'low', mesh: null };
+const EMPTY: ModelState = { shape: null, size: null, detail: 'low', mesh: null, rig: null };
 
 export class StepError extends Error {}
 
@@ -67,7 +75,7 @@ export class Engine {
         // New shapes start painted with their material (built-in recipe, so replays match).
         const material = SHAPES[shape].material;
         paintAll(mesh, { preset: material, recipe: PRESETS[material] });
-        this.state = { shape, size, detail: 'low', mesh };
+        this.state = { shape, size, detail: 'low', mesh, rig: null };
         return { kind: 'model', model: before, bytes: before.mesh?.byteSize ?? 0 };
       }
       case 'detail': {
@@ -80,9 +88,19 @@ export class Engine {
           throw new StepError(`The model is already at ${this.state.detail} detail. Use undo to go back to a lower level.`);
         }
         const before = this.state;
+        const rig = before.rig;
+        let weights = rig?.weights ?? null;
+        const B = rig?.names.length ?? 0;
         let raw = mesh.subdivide();
-        for (let i = current + 1; i < target; i++) raw = new SculptMesh(raw).subdivide();
-        this.state = { ...before, detail: level, mesh: new SculptMesh(raw) };
+        if (weights) weights = subdivideWeights(weights, B, mesh.vertexCount, raw.parents!);
+        for (let i = current + 1; i < target; i++) {
+          const m = new SculptMesh(raw);
+          raw = m.subdivide();
+          if (weights) weights = subdivideWeights(weights, B, m.vertexCount, raw.parents!);
+          m.dispose();
+        }
+        // Skin weights follow the new points (each the average of the two it sits between).
+        this.state = { ...before, detail: level, mesh: new SculptMesh(raw), rig: rig ? { ...rig, weights } : null };
         return { kind: 'model', model: before, bytes: before.mesh?.byteSize ?? 0 };
       }
       case 'sculpt': {
@@ -126,6 +144,28 @@ export class Engine {
         applyWear(mesh, effect, amount);
         return paintRecord(mesh.endPaintRecord());
       }
+      case 'bones.template': {
+        const mesh = this.requireMesh('bones');
+        const t = step.args.template;
+        if (t !== 'none' && !isTemplateName(t)) throw new StepError(`bones: unknown template "${String(t)}".`);
+        return this.setRig(t === 'none' ? null : makeRig(t, mesh.bounds()));
+      }
+      case 'bones.move': {
+        const rig = this.requireRig('move');
+        const b = this.requireBone(rig, step.args.bone);
+        return this.setRig(moveJoint(rig, b, step.args.to as Vec3, step.args.mirror === true));
+      }
+      case 'bones.fit':
+        return this.setRig(fitJoints(this.requireMesh('fit'), this.requireRig('fit')));
+      case 'bones.autoskin': {
+        const rig = this.requireRig('auto-skin');
+        return this.setRig({ ...rig, weights: autoSkin(this.requireMesh('auto-skin'), rig), stale: false });
+      }
+      case 'bones.paint': {
+        const stroke = this.beginWeightStroke(weightStrokeOptions(step.args));
+        for (const point of step.args.path as PathPoint[]) stroke.addPoint(point);
+        return weightRecord(stroke.end());
+      }
       default:
         throw new StepError(`This project uses a step Clay does not know yet: "${step.cmd}".`);
     }
@@ -141,8 +181,15 @@ export class Engine {
     return new PaintStroke(this.requireMesh('paint'), options);
   }
 
+  /** Start a live fix-up stroke on the skin weights. */
+  beginWeightStroke(options: WeightStrokeOptions): WeightStroke {
+    return new WeightStroke(this.requireMesh('bones'), this.requireRig('fix-up'), options);
+  }
+
   revert(record: UndoRecord): void {
-    if (record.kind === 'delta') {
+    if (record.kind === 'weights') {
+      revertWeights(this.requireRig('undo'), record.delta);
+    } else if (record.kind === 'delta') {
       const mesh = this.requireMesh('undo');
       mesh.revert(record.delta);
     } else if (record.kind === 'paint') {
@@ -161,6 +208,25 @@ export class Engine {
     return steps.map((step) => this.apply(step));
   }
 
+  /** Swap in a new skeleton; undo brings the old one back (the mesh is shared, not copied). */
+  private setRig(rig: Rig | null): UndoRecord {
+    const before = this.state;
+    this.state = { ...before, rig };
+    return { kind: 'model', model: before, bytes: (before.rig?.weights?.byteLength ?? 0) + 1024 };
+  }
+
+  private requireRig(what: string): Rig {
+    this.requireMesh(what);
+    if (!this.state.rig) throw new StepError(`${what}: the model has no bones yet. Pick a template first, e.g. bones.template("human").`);
+    return this.state.rig;
+  }
+
+  private requireBone(rig: Rig, name: unknown): number {
+    const b = typeof name === 'string' ? boneIndex(rig, name) : -1;
+    if (b < 0) throw new StepError(`bones: there is no bone called "${String(name)}". Bones: ${rig.names.join(', ')}.`);
+    return b;
+  }
+
   private requireMesh(what: string): SculptMesh {
     if (!this.state.mesh) throw new StepError(`${what}: there is no model yet. Start from a shape first.`);
     return this.state.mesh;
@@ -172,6 +238,21 @@ export function strokeOptions(args: Record<string, unknown>): StrokeOptions {
   if (!isTool(args.tool)) throw new StepError('sculpt: "tool" must be add, carve, smooth, grab, flatten or pinch.');
   return {
     tool: args.tool,
+    radius: args.radius as number,
+    strength: args.strength as number,
+    symmetry: args.symmetry === true,
+    snap: args.snap === true,
+  };
+}
+
+function weightRecord(delta: WeightDelta): UndoRecord {
+  return { kind: 'weights', delta, bytes: delta.indices.byteLength + delta.old.byteLength };
+}
+
+export function weightStrokeOptions(args: Record<string, unknown>): WeightStrokeOptions {
+  return {
+    bone: String(args.bone),
+    add: args.mode !== 'remove',
     radius: args.radius as number,
     strength: args.strength as number,
     symmetry: args.symmetry === true,

@@ -1,5 +1,5 @@
 import type { Tool } from '../core/mesh/brushes';
-import type { PaintToolId } from '../view/Viewport';
+import type { BoneToolId, PaintToolId } from '../view/Viewport';
 import type { ShapeName } from '../core/types';
 
 /** Simple line icons for the starting shapes. */
@@ -29,6 +29,12 @@ export function ShapeIcon({ shape }: { shape: ShapeName }) {
         <g {...common}>
           <ellipse cx="12" cy="5.5" rx="6.5" ry="2.5" />
           <path d="M5.5 5.5v13c0 1.4 2.9 2.5 6.5 2.5s6.5-1.1 6.5-2.5v-13" />
+        </g>
+      )}
+      {shape === 'figure' && (
+        <g {...common}>
+          <circle cx="12" cy="4.5" r="2.2" />
+          <path d="M3 9h18M9 9v5.5l-1 7M15 9v5.5l1 7M9 14.5h6" />
         </g>
       )}
       {shape === 'plank' && (
@@ -118,6 +124,39 @@ export function PaintToolIcon({ tool }: { tool: PaintToolId }) {
           <>
             <circle cx="9" cy="12" r="5.5" />
             <circle cx="15" cy="12" r="5.5" stroke-dasharray="1.5 2.2" />
+          </>
+        )}
+      </g>
+    </svg>
+  );
+}
+
+export function BoneToolIcon({ tool }: { tool: BoneToolId }) {
+  const common = { fill: 'none', stroke: 'currentColor', 'stroke-width': 1.7, 'stroke-linecap': 'round' as const, 'stroke-linejoin': 'round' as const };
+  return (
+    <svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true">
+      <g {...common}>
+        {tool === 'joints' && (
+          <>
+            <circle cx="6" cy="17" r="2.3" />
+            <circle cx="17" cy="7" r="2.3" />
+            <path d="M7.7 15.3l7.6-6.6" />
+            <path d="M17 13v6M14 16h6" />
+          </>
+        )}
+        {tool === 'pose' && (
+          <>
+            <circle cx="5" cy="6" r="2" />
+            <circle cx="12" cy="13" r="2" />
+            <circle cx="19" cy="7" r="2" />
+            <path d="M6.5 7.5l4 4M13.5 11.5l4-3" />
+          </>
+        )}
+        {tool === 'fixup' && (
+          <>
+            <path d="M14.5 4.5l5 5-7.5 7.5-5-5z" />
+            <path d="M7 12c-2.5 0-4 1.8-4 4.2 0 1.6-.6 2.6-1 3.3 3.6.4 8.2-.3 8.9-3.6" />
+            <circle cx="19" cy="18" r="2.5" />
           </>
         )}
       </g>

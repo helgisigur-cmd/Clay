@@ -4,6 +4,7 @@ import type { Area } from '../core/area';
 import type { Clay, ScreenshotView } from '../core/clay';
 import type { Tool } from '../core/mesh/brushes';
 import { BonesView } from './BonesView';
+import { NO_GUIDES, ProportionGuide, type GuideInfo, type GuideSettings } from './ProportionGuide';
 import { TouchCamera } from './TouchCamera';
 
 /** Paint tools in the interface: brush and soften are strokes; fill and pick are taps. */
@@ -78,6 +79,11 @@ export class Viewport {
   /** Close-up: the part being worked on; strokes stay inside it and the rest is shaded. */
   private _focus: Area | null = null;
   private focusUniform = { value: 0 };
+  /** Proportion guides over the model (lines, labels, ghost shapes). */
+  private guides = new ProportionGuide();
+  private _guide: GuideSettings = NO_GUIDES;
+  /** The guides were redrawn: how the head was found, and the figure's height in heads. */
+  onGuideInfo: ((info: GuideInfo | null) => void) | null = null;
 
   private scene = new THREE.Scene();
   private camera = new THREE.PerspectiveCamera(40, 1, 0.01, 100);
@@ -146,6 +152,7 @@ export class Viewport {
     this.cursor.renderOrder = 10;
     this.cursor.visible = false;
     this.scene.add(this.cursor);
+    this.scene.add(this.guides.group);
 
     this.controls = new TouchCamera(this.camera, this.renderer.domElement, {
       onChange: () => {
@@ -173,7 +180,30 @@ export class Viewport {
       const last = clay.project.steps[clay.project.steps.length - 1];
       this.showModel(reason === 'open' || (reason === 'step' && last?.cmd === 'new'));
       this.shadeFocus();
+      if (reason !== 'settings' && reason !== 'pose') this.refreshGuides();
     });
+  }
+
+  get guide(): GuideSettings {
+    return this._guide;
+  }
+
+  set guide(s: GuideSettings) {
+    const b = this._guide;
+    this._guide = s;
+    if (b.face !== s.face || b.shapes !== s.shapes || b.body !== s.body || b.style !== s.style) this.refreshGuides();
+  }
+
+  private refreshGuides(): void {
+    let info: GuideInfo | null = null;
+    try {
+      info = this.guides.update(this.clay.model.mesh, this.clay.model.rig, this._guide);
+    } catch {
+      this.guides.clear();
+    }
+    this.guides.group.visible = this._brush.mode !== 'bones';
+    this.onGuideInfo?.(info);
+    this.requestFrame();
   }
 
   get focus(): Area | null {
@@ -223,7 +253,10 @@ export class Viewport {
       this.refreshBones();
       this.requestFrame();
     }
-    if (before.mode !== b.mode) this.shadeFocus();
+    if (before.mode !== b.mode) {
+      this.shadeFocus();
+      this.guides.group.visible = b.mode !== 'bones';
+    }
   }
 
   /**
@@ -297,7 +330,9 @@ export class Viewport {
     const canvas = this.renderer.domElement;
     const ratio = this.renderer.getPixelRatio();
     const cursor = this.cursor.visible;
+    const guides = this.guides.group.visible;
     this.cursor.visible = false;
+    this.guides.group.visible = false;
     this.clay.model.mesh?.flushToGpu();
     // Draw once at the picture's size, read it, and put the screen back (all before the browser repaints).
     this.renderer.setPixelRatio(1);
@@ -306,6 +341,7 @@ export class Viewport {
     const url = canvas.toDataURL('image/png');
     this.renderer.setPixelRatio(ratio);
     this.cursor.visible = cursor;
+    this.guides.group.visible = guides;
     this.resize();
     this.renderer.render(this.scene, this.camera);
     return url;
@@ -317,6 +353,7 @@ export class Viewport {
     this.resizeObserver.disconnect();
     this.controls.dispose();
     this.bones.dispose();
+    this.guides.dispose();
     this.mesh.material.dispose();
     this.cursor.geometry.dispose();
     this.cursor.material.dispose();

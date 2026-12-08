@@ -55,11 +55,35 @@ Safari and choose **Share → Add to Home Screen** to install it.
 switch): fewer tools (no Grab or Fix-up), no Script, no material
 editing, no named Parts, no export options. **Advanced** shows everything.
 
-**Learn with a project** (File menu, or "New here?" in the shape picker)
-walks through four small projects — a rock, a crate full of earth, a simple
-face, a sailor with bones — one step at a time; each step lights up the one
-button it needs and moves on by itself when it is done. Short **tips** show
+**Learn** (File menu, or "New here?" in the shape picker) has three tabs.
+**Projects** walks through four small projects — a rock, a crate full of
+earth, a simple face, a sailor with bones — one step at a time; each step
+lights up the one button it needs and moves on by itself when it is done.
+**Techniques** are short lessons on how sculptors work, with pictures:
+**Big shapes first**, **A face in proportion** (uses the proportion guides to
+place eyes, nose, mouth and ears), **Clothes and folds** (a cloth layer, hems,
+collar, buttons, zigzag folds at the elbow, spiral folds on the forearm, pipe
+folds on the trousers), **Hair** (mass, clumps, strands) and **Hands and
+fingers**. Reading steps have a **Next** button. The **Handbook** is a
+reference: how sculptors work, heads and faces, bodies in head heights,
+clothes and the seven classic fold types (each with where it happens and which
+Clay tools make it), hair, hands, which tool for what, and getting it
+game-ready. It retells classic figure-drawing and sculpting teaching (Loomis's
+head proportions, Hogarth's fold types) in its own words. Short **tips** show
 up a couple of times ever and fade out.
+
+**Proportions…** (Sculpt and Close-up, on the right) draws guides on the
+model without changing it: **Face lines** (the middle line, hairline, brow,
+eyes, nose and mouth lines, five-eyes-across ticks, nose and mouth widths),
+**Eyes, nose, ears** (see-through blue eyeballs, a nose wedge, ears from the
+brow line to the bottom of the nose, tilted back, and the lip line) and
+**Body in heads** (a line at every head height, labelled chin, chest, navel,
+crotch, ..., and "your figure is 7 heads tall: a realistic adult"). Pick
+**Realistic** or **Cartoon** face rules. The head is found from the Head bone
+when the model has bones and skin, else from where the neck narrows; a model
+with no neck (a sphere) is treated as all head. Guides stay on while you
+sculpt, follow the surface as it changes, and never go into the file sent to
+the game. The panel also explains each rule with pictures.
 
 **Sculpt tools:** Add clay, Carve, Smooth, Grab, Flatten, Pinch, and **Reset
 area**, which brushes a spoiled part back towards the starting shape. Size and
@@ -261,12 +285,13 @@ file is small and readable and the history survives closing the app.
 ```
 src/core/   command layer (clay.ts), scripts, project file, engine (model.ts), .glb export, autosave
 src/core/regions.ts  named parts: masks, region sculpting
+src/core/proportions.ts  finding the head; face and body proportion lines and shapes
 src/core/suggest.ts  make-from-words, moods, rig suggestion (a word library)
 src/core/bridge.ts   the browser end of the MCP connection
 public/clay-mcp.mjs  the MCP server (stdio for Claude, localhost HTTP for Clay)
 src/core/rig.ts  skeleton templates, auto-skin, fix-up brush, joint fitting, pose test (two-bone IK)
 src/core/mesh/  starting meshes (surface nets for the figure), the sculpt mesh (spatial grid, undo deltas, vertex paint), brushes, paint
-src/view/   three.js viewport and the touch camera
-src/ui/     Preact interface, file share/download
+src/view/   three.js viewport, the touch camera, proportion guide drawing
+src/ui/     Preact interface, file share/download, lessons, handbook and its SVG pictures
 tests/      vitest: commands, meshes, brushes, paint, exact replay and undo, scripts, glTF validation
 ```

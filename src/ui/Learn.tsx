@@ -3,7 +3,11 @@ import type { JSX } from 'preact';
 import { describe, type Clay } from '../core/clay';
 import type { Tool } from '../core/mesh/brushes';
 import type { Step } from '../core/types';
+import type { Area } from '../core/area';
+import type { GuideSettings } from '../view/ProportionGuide';
 import type { BoneToolId, BrushSettings, PaintToolId } from '../view/Viewport';
+import { Handbook } from './Handbook';
+import { BlockingPic, ClothLayerPic, ClothTensionPic, FaceFrontPic, FaceSidePic, FoldPic, HairStagesPic, HandStagesPic } from './Pictures';
 
 /* ==== Simple / Advanced =========================================================== */
 
@@ -491,19 +495,28 @@ export interface GuideContext {
   /** Files sent to the game since this guide step started. */
   sent: number;
   panel: string | null;
+  /** The Close-up area, if one is picked. */
+  focus: Area | null;
+  /** Proportion guides shown on the model. */
+  guides: GuideSettings;
 }
 
 interface GuideStep {
   text: string;
   /** data-guide names of the buttons to light up (the first one found shows). */
   show: string[];
-  done(c: GuideContext): boolean;
+  /** When the step is done. Steps without it are for reading: they have a Next button. */
+  done?: (c: GuideContext) => boolean;
+  /** A picture that explains the step. */
+  pic?: () => JSX.Element;
 }
 
 interface Guide {
   id: string;
   title: string;
   blurb: string;
+  /** Projects make a whole model; techniques teach one way of sculpting. */
+  kind: 'project' | 'technique';
   steps: GuideStep[];
 }
 
@@ -518,10 +531,50 @@ const shapeStep = (shape: string, label: string): GuideStep => ({
   show: [`shape-${shape}`, 'new-shape'],
   done: (c) => c.clay.model.shape === shape && c.newSteps.some((s) => s.cmd === 'new'),
 });
-const tabStep = (mode: 'sculpt' | 'paint' | 'bones', text: string): GuideStep => ({
+const tabStep = (mode: 'sculpt' | 'closeup' | 'paint' | 'bones', text: string): GuideStep => ({
   text,
   show: [`tab-${mode}`],
   done: (c) => c.brush.mode === mode,
+});
+/** Technique lessons work on any figure: the one already there, or a new one. */
+const figureStep: GuideStep = {
+  text: 'Start from a figure: tap New shape, then Figure. (Already have a figure? It counts.)',
+  show: ['shape-figure', 'new-shape'],
+  done: (c) => c.clay.model.shape === 'figure',
+};
+const mirrorStep: GuideStep = {
+  text: 'Turn Mirror on, so both sides match.',
+  show: ['mirror'],
+  done: (c) => c.clay.project.settings.symmetry,
+};
+/** Where on a standing figure a Close-up area is, as fractions of the model's box (x: 0 middle .. 1 side, y: 0 feet .. 1 top). */
+type Spot = (x: number, y: number) => boolean;
+const SPOTS: Record<string, { regions: string[]; spot: Spot }> = {
+  head: { regions: ['head'], spot: (_x, y) => y > 0.84 },
+  torso: { regions: [], spot: (x, y) => x < 0.15 && y > 0.45 && y < 0.8 },
+  arm: { regions: [], spot: (x, y) => x > 0.2 && x < 0.75 && y > 0.7 },
+  leg: { regions: [], spot: (_x, y) => y < 0.4 },
+  hand: { regions: ['hands', 'left hand', 'right hand'], spot: (x, y) => x > 0.75 && y > 0.7 },
+};
+/** Pick a Close-up area on one part of a figure (by its chip, or by tapping there). */
+const focusStep = (part: keyof typeof SPOTS, text: string, show: string[] = []): GuideStep => ({
+  text,
+  show: [...SPOTS[part].regions.map((r) => `part-${r.replace(/ /g, '-')}`), ...show],
+  done: (c) => {
+    const f = c.focus;
+    if (!f) return false;
+    if ('region' in f) return SPOTS[part].regions.includes(f.region);
+    const box = c.clay.model.mesh?.bounds();
+    if (!box) return false;
+    const half = Math.max(1e-6, (box.max.x - box.min.x) / 2);
+    const cx = (box.max.x + box.min.x) / 2;
+    return SPOTS[part].spot(Math.abs(f.at[0] - cx) / half, (f.at[1] - box.min.y) / Math.max(1e-6, box.max.y - box.min.y));
+  },
+});
+const detailStep = (n: number): GuideStep => ({
+  text: `Tap More detail here${n > 1 ? `, ${n === 2 ? 'twice' : `${n} times`}` : ''}: small tools need small triangles.`,
+  show: ['more-detail'],
+  done: (c) => did(c, 'detail.local', () => true, n),
 });
 const sendStep: GuideStep = {
   text: 'Tap Send to game, then Save the .glb file. That is your game model.',
@@ -532,6 +585,7 @@ const sendStep: GuideStep = {
 export const GUIDES: Guide[] = [
   {
     id: 'rock',
+    kind: 'project',
     title: '1. A rock',
     blurb: 'Five minutes. Flatten, carve and paint a stone for the ground.',
     steps: [
@@ -546,6 +600,7 @@ export const GUIDES: Guide[] = [
   },
   {
     id: 'crate',
+    kind: 'project',
     title: '2. A crate full of earth',
     blurb: 'Ten minutes. Dig into a crate, heap up earth, paint it and make it dirty.',
     steps: [
@@ -564,6 +619,7 @@ export const GUIDES: Guide[] = [
   },
   {
     id: 'face',
+    kind: 'project',
     title: '3. A simple face',
     blurb: 'Fifteen minutes. Eyes, nose and mouth, mirrored.',
     steps: [
@@ -581,6 +637,7 @@ export const GUIDES: Guide[] = [
   },
   {
     id: 'sailor',
+    kind: 'project',
     title: '4. A sailor with bones',
     blurb: 'Twenty minutes. Dress a figure, give it a skeleton, and bend it.',
     steps: [
@@ -594,6 +651,172 @@ export const GUIDES: Guide[] = [
       { text: 'Pick Pose test and drag a hand: the arm should bend cleanly.', show: ['tool-pose'], done: (c) => c.clay.pose.size > 0 },
       { text: 'A figure needs the Character budget: if the dot at the top left is yellow, tap it and tap the fix.', show: ['meter'], done: (c) => c.clay.project.settings.budget !== 'prop' },
       sendStep,
+    ],
+  },
+  /* ---- Techniques: how sculptors shape clay, one subject at a time ---- */
+  {
+    id: 'blocking',
+    kind: 'technique',
+    title: 'Big shapes first',
+    blurb: 'How every sculptor starts: the whole shape from all sides, before any detail.',
+    steps: [
+      {
+        text: 'Sculptors work from big to small. Get the overall shape right from every side first; detail on a wrong shape is wasted work.',
+        show: [],
+        pic: () => <BlockingPic />,
+      },
+      shapeStep('sphere', 'Sphere'),
+      mirrorStep,
+      { text: 'Pick Add clay and make the brush big (Size, on the right). Build the big masses: a brow across the front, cheeks, a jaw underneath.', show: ['tool-add'], done: stroke('add', 3) },
+      { text: 'Pick Pinch and pull the jaw in a little towards the chin, so the head narrows downwards.', show: ['tool-pinch'], done: stroke('pinch') },
+      { text: 'Use the Turn slider at the bottom: look from the side and from above. Fix what looks wrong with big strokes. Then tap Next.', show: [] },
+      { text: 'Pick Smooth and blend the masses together. Smooth often: lumpy clay hides the shape.', show: ['tool-smooth'], done: stroke('smooth') },
+      { text: 'Only now go small: features belong in Close-up. Try the lesson "A face in proportion" next.', show: [] },
+    ],
+  },
+  {
+    id: 'face-guides',
+    kind: 'technique',
+    title: 'A face in proportion',
+    blurb: 'Use the proportion guides to place eyes, nose, mouth and ears, then sculpt them with the fine tools.',
+    steps: [
+      figureStep,
+      mirrorStep,
+      tabStep('closeup', 'Go to Close-up.'),
+      focusStep('head', 'Tap Head (or tap the face) to work on it.'),
+      detailStep(2),
+      {
+        text: 'Tap Proportions… and turn on Face lines and Eyes, nose, ears. Blue shapes show where features go.',
+        show: ['guide-face', 'proportions'],
+        done: (c) => c.guides.face && c.guides.shapes,
+        pic: () => <FaceFrontPic />,
+      },
+      {
+        text: 'Read the lines: eyes halfway down the head; the face in thirds (hairline, brow, nose, chin); one eye-width between the eyes. Close the panel to sculpt.',
+        show: [],
+        pic: () => <FaceFrontPic />,
+      },
+      { text: 'Pick Carve. Make the eye sockets: small circles around each blue eyeball, tucked under the brow line.', show: ['fine-carve'], done: stroke('carve') },
+      { text: 'Pick Add clay, lower Strength, and dab a small ball into each socket for the eyeball.', show: ['fine-add'], done: stroke('add') },
+      { text: 'Pick Ridge and draw along the brow line, over each eye: the brow ridge that shades the eyes.', show: ['fine-ridge'], done: stroke('ridge') },
+      { text: 'Pick Add clay. Build the nose inside the blue nose shape: short strokes from between the eyes down to the nose line.', show: ['fine-add'], done: stroke('add', 2) },
+      { text: 'Pick Pinch and run it down the bridge of the nose to make it narrow and sharp.', show: ['fine-pinch'], done: stroke('pinch') },
+      { text: 'Pick Crease and draw the mouth on the mouth line. Its corners sit under the middle of each eye.', show: ['fine-crease'], done: stroke('crease') },
+      { text: 'Pick Puff and swell the lips just above and below the crease; the lower lip a little fuller.', show: ['fine-puff'], done: stroke('puff') },
+      {
+        text: 'Ears: turn the model to the side. Pick Add clay and fill the blue ear (brow line down to nose line, just behind the middle).',
+        show: ['fine-add'],
+        done: stroke('add'),
+        pic: () => <FaceSidePic />,
+      },
+      { text: 'Pick Crease and draw a C inside the ear for its rim, and a short line in front for the opening.', show: ['fine-crease'], done: stroke('crease') },
+      { text: 'Pick Smooth and soften anything too rough.', show: ['fine-smooth'], done: stroke('smooth') },
+      { text: 'Now turn the guides off (Proportions…) and look from the side and from below. The rules are a start: trust your eye.', show: ['proportions'] },
+    ],
+  },
+  {
+    id: 'clothes',
+    kind: 'technique',
+    title: 'Clothes and folds',
+    blurb: 'Make a shirt and trousers out of clay: a cloth layer, hems, and the folds that tell what the cloth is doing.',
+    steps: [
+      figureStep,
+      mirrorStep,
+      {
+        text: 'Clothes are a second layer of clay over the body. Folds start where cloth is held or bent (shoulders, armpits, elbows, waist, knees) and run to where it hangs or bunches.',
+        show: [],
+        pic: () => <ClothTensionPic />,
+      },
+      tabStep('sculpt', 'Go to Sculpt.'),
+      { text: 'Pick Add clay. Make the brush big and stroke over the chest, belly and back: the shirt layer.', show: ['tool-add'], done: stroke('add', 3) },
+      { text: 'Pick Flatten and press the shirt smooth, so it reads as cloth, not muscle.', show: ['tool-flatten'], done: stroke('flatten') },
+      tabStep('closeup', 'Go to Close-up.'),
+      focusStep('torso', 'Tap the waist to work on it.'),
+      detailStep(1),
+      {
+        text: 'Pick Crease and draw the bottom edge of the shirt all the way round: the hem. Cloth has a clear step where it ends.',
+        show: ['fine-crease'],
+        done: stroke('crease'),
+        pic: () => <ClothLayerPic />,
+      },
+      { text: 'Pick Pinch and go along the hem to make its edge crisp.', show: ['fine-pinch'], done: stroke('pinch') },
+      { text: 'Crease a collar round the neck and a line down the front where the shirt opens.', show: ['fine-crease'], done: stroke('crease') },
+      { text: 'Pick Puff and dab small buttons down the opening.', show: ['fine-puff'], done: stroke('puff', 2) },
+      focusStep('arm', 'Tap Whole model, then tap an elbow to work there.', ['closeup-whole']),
+      {
+        text: 'Zigzag folds: Crease 3 or 4 short lines across the inside of the elbow, alternating their angle like a Z. That is cloth pushed together.',
+        show: ['fine-crease'],
+        done: stroke('crease', 3),
+        pic: () => <FoldPic kind="zigzag" />,
+      },
+      {
+        text: 'Spiral folds: Ridge 2 or 3 curved lines that wrap diagonally round the forearm, all leaning the same way.',
+        show: ['fine-ridge'],
+        done: stroke('ridge', 2),
+        pic: () => <FoldPic kind="spiral" />,
+      },
+      { text: 'Crease a cuff round the wrist, a finger-width up from the hand.', show: ['fine-crease'], done: stroke('crease') },
+      focusStep('leg', 'Tap Whole model, then tap a lower leg.', ['closeup-whole']),
+      {
+        text: 'Pipe folds: Ridge straight down from the knee to the ankle a few times, spreading apart, then Crease between them. Trousers hang.',
+        show: ['fine-ridge'],
+        done: stroke('ridge', 2),
+        pic: () => <FoldPic kind="pipe" />,
+      },
+      { text: 'Pick Puff and swell the cloth a little where it bunches on the shoe.', show: ['fine-puff'], done: stroke('puff') },
+      { text: 'Pick Smooth and soften the folds a touch: cloth is soft, only creases are sharp.', show: ['fine-smooth'], done: stroke('smooth') },
+      tabStep('paint', 'Go to Paint.'),
+      { text: 'Tap Cloth and brush it over the shirt and trousers. Wear… then Dirt in cracks makes the folds show.', show: ['paint-cloth'], done: painted('cloth') },
+      { text: 'Tip: game characters read best with a few big folds, not many small ones. When you send, keep "fine detail" on: folds become a normal map.', show: [] },
+    ],
+  },
+  {
+    id: 'hair',
+    kind: 'technique',
+    title: 'Hair',
+    blurb: 'Sculpt hair the way sculptors do: one mass, then big clumps, then strands.',
+    steps: [
+      figureStep,
+      mirrorStep,
+      tabStep('closeup', 'Go to Close-up.'),
+      focusStep('head', 'Tap Head (or the top of the head).'),
+      detailStep(2),
+      {
+        text: 'Hair is a shape before it is strands: a helmet of clay sitting over the skull, about a finger thick. Then split it into clumps, then add strands.',
+        show: [],
+        pic: () => <HairStagesPic />,
+      },
+      { text: 'Pick Add clay and build the hair mass over the top and back of the head. The hairline sits a third of the face above the brow.', show: ['fine-add'], done: stroke('add', 3) },
+      { text: 'Pick Smooth: make the mass one clean shape.', show: ['fine-smooth'], done: stroke('smooth') },
+      { text: 'Pick Crease and split the mass into 5–8 big clumps, all flowing from the crown or the parting.', show: ['fine-crease'], done: stroke('crease', 4) },
+      { text: 'Pick Ridge and run it along the middle of a few clumps so they look round.', show: ['fine-ridge'], done: stroke('ridge', 2) },
+      { text: 'Pick Strands and brush along the clumps, in the direction the hair flows.', show: ['fine-strands'], done: stroke('strands', 3) },
+      { text: 'Pick Pinch and pinch the ends of the clumps into points.', show: ['fine-pinch'], done: stroke('pinch', 2) },
+      tabStep('paint', 'Go to Paint, pick a colour and brush the hair.'),
+      { text: 'Pick Brush and brush the hair colour on. A slightly darker colour in the creases makes it look deeper.', show: ['tool-brush'], done: (c) => did(c, 'paint.brush') },
+    ],
+  },
+  {
+    id: 'hands',
+    kind: 'technique',
+    title: 'Hands and fingers',
+    blurb: 'Turn a mitten hand into fingers with creases, pinches and puffs.',
+    steps: [
+      figureStep,
+      mirrorStep,
+      tabStep('closeup', 'Go to Close-up.'),
+      focusStep('hand', 'Tap a hand (or Hands, if your figure has bones).'),
+      detailStep(3),
+      {
+        text: 'A hand is a mitten first. The fingers are about as long as the palm, and the knuckles sit in an arc, not a straight line.',
+        show: [],
+        pic: () => <HandStagesPic />,
+      },
+      { text: 'Pick Crease and draw three lines from the fingertips back to the knuckles: four fingers.', show: ['fine-crease'], done: stroke('crease', 3) },
+      { text: 'Pick Pinch and go along each line to open the gaps between the fingers.', show: ['fine-pinch'], done: stroke('pinch', 2) },
+      { text: 'Pick Puff and dab the knuckles and the pads of the fingertips.', show: ['fine-puff'], done: stroke('puff', 2) },
+      { text: 'Pick Crease and draw short lines across each finger for the joints, and two lines across the palm.', show: ['fine-crease'], done: stroke('crease', 2) },
+      { text: 'Pick Smooth and soften it. In a game small fingers blur together, so keep the gaps deep and paint them a little darker.', show: ['fine-smooth'], done: stroke('smooth') },
     ],
   },
 ];
@@ -617,28 +840,63 @@ export function saveGuide(g: { id: string; step: number } | null): void {
   }
 }
 
-/** The list of guided projects. */
+/** Projects, technique lessons and the handbook. */
 export function GuidePicker({ onStart, onClose }: { onStart(id: string): void; onClose(): void }) {
+  const [tab, setTab] = useState<'project' | 'technique' | 'handbook'>(() => {
+    try {
+      const t = localStorage.getItem(LEARN_TAB_KEY);
+      return t === 'technique' || t === 'handbook' ? t : 'project';
+    } catch {
+      return 'project';
+    }
+  });
+  const pick = (t: typeof tab) => {
+    setTab(t);
+    try {
+      localStorage.setItem(LEARN_TAB_KEY, t);
+    } catch {
+      /* not remembered */
+    }
+  };
   return (
-    <section class="panel side-panel guide-picker" aria-label="Guided projects">
+    <section class="panel side-panel guide-picker" aria-label="Learn">
       <header class="panel-head">
-        <h2>Learn with a project</h2>
+        <h2>Learn</h2>
         <button class="close" onClick={onClose}>Close</button>
       </header>
-      <p class="muted">Each step lights up the one button you need. Undo is always there.</p>
-      <ul>
-        {GUIDES.map((g) => (
-          <li key={g.id}>
-            <button onClick={() => onStart(g.id)}>
-              <strong>{g.title}</strong>
-              <span class="muted">{g.blurb}</span>
-            </button>
-          </li>
+      <div class="learn-tabs" role="tablist">
+        {(['project', 'technique', 'handbook'] as const).map((t) => (
+          <button key={t} role="tab" aria-selected={tab === t} class={tab === t ? 'on' : ''} data-guide={`learn-${t}`} onClick={() => pick(t)}>
+            {t === 'project' ? 'Projects' : t === 'technique' ? 'Techniques' : 'Handbook'}
+          </button>
         ))}
-      </ul>
+      </div>
+      {tab === 'handbook' ? (
+        <Handbook />
+      ) : (
+        <>
+          <p class="muted">
+            {tab === 'project'
+              ? 'Make a whole model, step by step. Each step lights up the one button you need. Undo is always there.'
+              : 'Short lessons on how sculptors shape faces, clothes, hair and hands, using the Close-up tools and the proportion guides.'}
+          </p>
+          <ul>
+            {GUIDES.filter((g) => g.kind === tab).map((g) => (
+              <li key={g.id}>
+                <button data-guide={`lesson-${g.id}`} onClick={() => onStart(g.id)}>
+                  <strong>{g.title}</strong>
+                  <span class="muted">{g.blurb}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
     </section>
   );
 }
+
+const LEARN_TAB_KEY = 'clay.learnTab';
 
 /** The current step of a guided project, with the button it needs lit up. */
 export function GuideCard({ guideId, step, ctx, onStep, onStop }: {
@@ -651,7 +909,8 @@ export function GuideCard({ guideId, step, ctx, onStep, onStop }: {
   const guide = GUIDES.find((g) => g.id === guideId)!;
   const finished = step >= guide.steps.length;
   const s = guide.steps[Math.min(step, guide.steps.length - 1)];
-  const done = !finished && s.done(ctx);
+  const reading = !finished && !s.done;
+  const done = !finished && !!s.done?.(ctx);
   // Move on by itself a moment after the step is done.
   useEffect(() => {
     if (!done) return;
@@ -660,7 +919,7 @@ export function GuideCard({ guideId, step, ctx, onStep, onStop }: {
   }, [done, step]);
   // Light up the button this step needs.
   useEffect(() => {
-    if (finished || done) return;
+    if (finished || done || !s.show.length) return;
     let lit: Element | null = null;
     const light = () => {
       const el = s.show.map((k) => document.querySelector(`[data-guide="${k}"]`)).find((e) => e && (e as HTMLElement).offsetParent !== null) ?? null;
@@ -684,17 +943,22 @@ export function GuideCard({ guideId, step, ctx, onStep, onStop }: {
         <button class="close" onClick={onStop}>{finished ? 'Close' : 'Stop'}</button>
       </div>
       {finished ? (
-        <p>Well done: your model is in a .glb file, ready for Godot. Try the next project, or keep shaping this one.</p>
+        <p>
+          {guide.kind === 'project'
+            ? 'Well done: your model is in a .glb file, ready for Godot. Try the next project, or keep shaping this one.'
+            : 'Lesson done. Try it again on your own model, or open the Handbook (Learn) for more.'}
+        </p>
       ) : (
         <p>{done ? '✓ ' : ''}{s.text}</p>
       )}
+      {!finished && s.pic && <div class="guide-pic">{s.pic()}</div>}
       {!finished && (
         <div class="guide-nav">
           <button disabled={step === 0} onClick={() => onStep(step - 1)}>Back</button>
           <div class="guide-dots" aria-hidden="true">
             {guide.steps.map((_, i) => <span key={i} class={i < step ? 'past' : i === step ? 'now' : ''} />)}
           </div>
-          <button onClick={() => onStep(step + 1)}>Skip</button>
+          <button class={reading ? 'primary' : ''} onClick={() => onStep(step + 1)}>{reading ? 'Next' : 'Skip'}</button>
         </div>
       )}
     </div>

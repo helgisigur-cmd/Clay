@@ -10,6 +10,7 @@ import { FILE_EXTENSION } from '../core/project';
 import { SHAPES, SHAPE_NAMES } from '../core/shapes';
 import { saveAutosave } from '../core/storage';
 import { BUDGET_TRIANGLES, type Budget } from '../core/types';
+import { NO_GUIDES, type GuideInfo, type GuideSettings } from '../view/ProportionGuide';
 import { BONE_TOOL_IDS, DEFAULT_BRUSH, PAINT_TOOL_IDS, Viewport, type BoneToolId, type BrushSettings, type PaintToolId } from '../view/Viewport';
 import { BoneSteps, TemplatePicker } from './BonesPanels';
 import { ClaudePanel, MakeBox, PartsPanel } from './ClaudePanels';
@@ -20,6 +21,7 @@ import { HeightSlider } from './HeightSlider';
 import { HistoryBar } from './HistoryBar';
 import { BoneToolIcon, PaintToolIcon, ShapeIcon, ToolIcon } from './icons';
 import { GodotTips, Palette, RecipePanel, WearPanel } from './PaintPanels';
+import { ProportionsPanel, anyGuide } from './Proportions';
 import { ScriptPanel } from './ScriptPanel';
 import { VSlider } from './VSlider';
 import {
@@ -51,7 +53,7 @@ const PAINT_TOOL_HINTS: Record<PaintToolId, string> = {
   soften: 'Blurs hard colour edges',
 };
 
-type PanelId = 'script' | 'wear' | 'recipe' | 'godot' | 'template' | 'claude' | 'parts' | 'send' | 'learn';
+type PanelId = 'script' | 'wear' | 'recipe' | 'godot' | 'template' | 'claude' | 'parts' | 'send' | 'learn' | 'proportions';
 
 const BRIDGE_KEY = 'clay.bridge';
 
@@ -138,6 +140,13 @@ export function App({ clay }: { clay: Clay }) {
     setFocusState(a);
     if (viewport.current) viewport.current.focus = a;
   };
+  /** Proportion guides over the model (not saved with the model). */
+  const [guides, setGuidesState] = useState<GuideSettings>(NO_GUIDES);
+  const [guideInfo, setGuideInfo] = useState<GuideInfo | null>(null);
+  const setGuides = (g: GuideSettings) => {
+    setGuidesState(g);
+    if (viewport.current) viewport.current.guide = g;
+  };
   /** Close-up area size, as a share of the model's biggest side. */
   const [areaShare, setAreaShareState] = useState(() => {
     try {
@@ -216,6 +225,7 @@ export function App({ clay }: { clay: Clay }) {
       showToast(`Picked ${color}${material !== 'clay' ? ` (from ${PRESET_LABELS[material as keyof typeof PRESET_LABELS] ?? material})` : ''}. Brush is ready.`);
     };
     v.onLongPress = (at) => setQuick({ ...at, tools: false });
+    v.onGuideInfo = setGuideInfo;
     v.onFocusPick = (at) => {
       const area: Area = { at, radius: spotRadius(areaShareRef.current), symmetry: clay.project.settings.symmetry };
       setFocus(area);
@@ -471,6 +481,8 @@ export function App({ clay }: { clay: Clay }) {
     newSteps: project.steps.slice(guide.since),
     sent: sent - guide.sentAt,
     panel,
+    focus,
+    guides,
   };
 
   /** The tool buttons of the current workspace (toolbar, phone sheet and quick menu). */
@@ -593,7 +605,7 @@ export function App({ clay }: { clay: Clay }) {
                 <button role="menuitem" onClick={openFile} disabled={busy}>Open .clay…</button>
                 <button role="menuitem" onClick={saveFile} disabled={busy}>Save .clay</button>
                 <button role="menuitem" onClick={() => { setMenuOpen(false); setPanel('godot'); }}>Godot tips…</button>
-                <button role="menuitem" onClick={() => { setMenuOpen(false); setPanel('learn'); }}>Learn with a project…</button>
+                <button role="menuitem" onClick={() => { setMenuOpen(false); setPanel('learn'); }}>Learn: projects, lessons, handbook…</button>
                 <button role="menuitem" onClick={() => { setMenuOpen(false); setPanel('claude'); }}>Connect to Claude…</button>
                 <div class="level-switch" role="group" aria-label="Simple or Advanced">
                   {(['simple', 'advanced'] as const).map((l) => (
@@ -640,7 +652,7 @@ export function App({ clay }: { clay: Clay }) {
       </aside>
 
       <main
-        class={`viewport ${painting ? 'painting' : ''} ${boning ? 'boning' : ''}`}
+        class={`viewport ${painting ? 'painting' : ''} ${boning ? 'boning' : ''} ${closeup ? 'closeup' : ''}`}
         ref={viewHost}
         onPointerDown={(e) => {
           if (menuOpen) setMenuOpen(false);
@@ -722,6 +734,7 @@ export function App({ clay }: { clay: Clay }) {
           <RecipePanel clay={clay} preset={brush.paint} act={act} onClose={() => setPanel(null)} />
         )}
         {panel === 'godot' && <GodotTips onClose={() => setPanel(null)} />}
+        {panel === 'proportions' && <ProportionsPanel settings={guides} info={guideInfo} low={closeup} onChange={setGuides} onClose={() => setPanel(null)} />}
         {panel === 'claude' && <ClaudePanel status={bridgeStatus} log={bridgeLog} onToggle={toggleBridge} onClose={() => setPanel(null)} />}
         {panel === 'send' && model.mesh && (
           <SendPanel clay={clay} act={act} level={level} busy={busy} onSend={sendToGame} onClose={() => setPanel(null)} />
@@ -837,6 +850,19 @@ export function App({ clay }: { clay: Clay }) {
             )}
             <button class="side" disabled={!focus} onClick={() => viewport.current?.lookAtFocus()} title="Close in on the area again">
               Look at it
+            </button>
+            <button
+              class={`side ${panel === 'proportions' || anyGuide(guides) ? 'on' : ''}`}
+              data-guide="proportions"
+              disabled={!model.mesh}
+              onClick={() => {
+                if (panel !== 'proportions' && !anyGuide(guides)) setGuides({ ...guides, face: true, shapes: true });
+                setSheet(null);
+                togglePanel('proportions');
+              }}
+              title="Lines and shapes that show where eyes, nose, ears go, and how tall a body is in heads"
+            >
+              Proportions…
             </button>
           </>
         ) : painting ? (
@@ -986,6 +1012,19 @@ export function App({ clay }: { clay: Clay }) {
             Pen only
           </button>
         )}
+        <button
+          class={`side ${panel === 'proportions' || anyGuide(guides) ? 'on' : ''}`}
+          data-guide="proportions"
+          disabled={!model.mesh}
+          onClick={() => {
+            if (panel !== 'proportions' && !anyGuide(guides)) setGuides({ ...guides, face: true, shapes: true });
+            setSheet(null);
+            togglePanel('proportions');
+          }}
+          title="Lines and shapes that show where eyes, nose, ears go, and how tall a body is in heads"
+        >
+          Proportions…
+        </button>
         <button class="side" onClick={() => viewport.current?.frameModel()} title="Centre the view on the model">
           Centre
         </button>

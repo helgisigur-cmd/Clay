@@ -629,3 +629,54 @@ button.on { border-color: var(--accent); color: var(--accent); }
   .closeup-bar, .closeup-bar:not(.picking) { top: 6px; left: auto; right: 60px; transform: none; width: min(380px, 44%); padding: 6px 10px; gap: 4px; font-size: 13px; }
   .closeup-row button, .closeup-parts button { min-height: 34px; }
 }
+
+/* ---- proportions ---- */
+.proportions-panel.low { top: 200px; max-height: calc(100% - 212px); }
+.guide-toggles { display: flex; flex-wrap: wrap; gap: 6px; }
+.guide-toggles button { flex: 1 1 110px; min-height: 44px; }
+.guide-style { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.guide-style button { flex: 1; min-height: 40px; }
+.guide-info { color: #ffd166; }
+.guide-rules summary { cursor: pointer; font-weight: 600; font-size: 14px; padding: 6px 0; min-height: 32px; }
+.rules { margin: 6px 0 10px; padding-left: 18px; font-size: 13px; line-height: 1.45; display: flex; flex-direction: column; gap: 6px; }
+.pic { margin: 6px 0; display: flex; flex-direction: column; align-items: center; color: #d9b48a; }
+.pic svg { width: 100%; max-width: 260px; height: auto; background: var(--bg); border-radius: 12px; }
+.pic figcaption { font-size: 12px; color: var(--muted); margin-top: 4px; text-align: center; }
+.pic-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; }
+@media (max-width: 700px) {
+  /* Leave the face visible above the panel while toggling guides. */
+  .proportions-panel, .proportions-panel.low { top: auto; height: auto; max-height: 46%; }
+}
+
+/* ---- learn: lessons and handbook ---- */
+.learn-tabs { display: flex; gap: 4px; padding: 4px; border-radius: 12px; background: var(--bg); }
+.learn-tabs button { flex: 1; border: none; background: transparent; min-height: 40px; }
+.learn-tabs button.on { background: var(--panel-2); color: var(--accent); box-shadow: inset 0 0 0 1px var(--line); }
+.guide-pic { display: flex; justify-content: center; }
+.guide-pic .pic { margin: 0; }
+.guide-pic .pic svg { height: 140px; width: auto; max-width: 100%; }
+/* Close-up has its own card at the top right: the lesson card moves to the left. */
+.viewport.closeup .guide-card { left: 12px; top: 56px; transform: none; width: min(400px, calc(100% - 500px)); min-width: 300px; }
+.guide-pic figcaption { display: none; }
+.handbook { display: flex; flex-direction: column; gap: 8px; }
+.hb-section { border: 1px solid var(--line); border-radius: 12px; padding: 0 10px; background: var(--panel-2); }
+.hb-section summary { cursor: pointer; font-weight: 600; min-height: 44px; display: flex; align-items: center; }
+.hb-body { padding-bottom: 10px; }
+.hb-body p { margin: 4px 0; }
+.hb-yellow { color: #ffd166; }
+.hb-blue { color: #7cc4ff; }
+.fold-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+.fold { background: var(--bg); border-radius: 10px; padding: 6px; }
+.fold .pic { margin: 0; }
+.fold .pic svg { background: transparent; }
+@media (max-width: 700px) {
+  /* Phones: the Close-up card is at the top, so the lesson card goes to the bottom, without its picture. */
+  .viewport.closeup .guide-card { top: auto; bottom: 8px; left: 8px; right: 8px; width: auto; min-width: 0; z-index: 5; }
+  .viewport.closeup .guide-pic { display: none; }
+  .guide-pic .pic svg { height: 100px; }
+}
+@media (max-height: 500px) and (max-width: 1000px) {
+  .viewport.closeup .guide-card { top: 50px; left: 6px; right: auto; width: min(320px, 46%); min-width: 0; }
+  .viewport.closeup .guide-pic { display: none; }
+  .guide-pic .pic svg { height: 90px; }
+}

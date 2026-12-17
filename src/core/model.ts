@@ -1,6 +1,11 @@
 import type * as THREE from 'three';
 import { areaTriangles, isArea, regionWeights, spotWeights, type Area } from './area';
 import { buildBaseMesh } from './mesh/baseMeshes';
+import {
+  PartError, appendPart, buildHand, buildHead, carryThroughCut, cutAway, handSlot, headSlot, isHandSide, isHandStyle, isHeadStyle, isPartKind, mirrorSlot,
+  PART_REGIONS, type HandSlot, type HeadSlot,
+} from './parts';
+import type { RawMesh } from './mesh/baseMeshes';
 import { isExpressionName, isExpressionStart, starterDelta, subdivideDelta, type Expression } from './expressions';
 import { Stroke, isTool, type PathPoint, type StrokeOptions } from './mesh/brushes';
 import {
@@ -296,6 +301,8 @@ export class Engine {
         for (const point of step.args.path as PathPoint[]) stroke.addPoint(point);
         return weightRecord(stroke.end());
       }
+      case 'part.add':
+        return this.addPart(step.args);
       case 'expression.new': {
         const mesh = this.requireMesh('expression');
         const name = String(step.args.name ?? '').trim();
@@ -409,6 +416,64 @@ export class Engine {
     const weights = rig?.weights ? subdivideWeights(rig.weights, rig.names.length, oldV, parents) : null;
     const expressions = this.state.expressions.map((e) => ({ name: e.name, delta: subdivideDelta(e.delta, oldV, parents) }));
     return { rig: rig ? { ...rig, weights } : null, regions, expressions };
+  }
+
+  /** Put a ready-made head or hands on the figure, where its own were. */
+  private addPart(args: Record<string, unknown>): UndoRecord {
+    const mesh = this.requireMesh('part');
+    const before = this.state;
+    const kind = args.part;
+    if (!isPartKind(kind)) throw new StepError('part: "part" must be head or hand.');
+    const jobs: { slot: HeadSlot | HandSlot; build: (raw: RawMesh) => RawMesh; region: string }[] = [];
+    try {
+      if (kind === 'head') {
+        const style = args.style ?? 'realistic';
+        if (!isHeadStyle(style)) throw new StepError('part: a head\'s "style" is realistic or cartoon.');
+        const slot = headSlot(mesh, before.rig);
+        jobs.push({ slot, build: (raw) => buildHead(raw, slot, style), region: PART_REGIONS.head });
+      } else {
+        const style = args.style ?? 'relaxed';
+        if (!isHandStyle(style)) throw new StepError('part: a hand\'s "style" is relaxed or open.');
+        const side = args.side ?? 'both';
+        if (!isHandSide(side)) throw new StepError('part: "side" is left, right or both.');
+        const left = side !== 'right' ? handSlot(mesh, before.rig, 'left') : null;
+        const right = side === 'right' ? handSlot(mesh, before.rig, 'right') : side === 'both' ? mirrorSlot(left!) : null;
+        for (const slot of [left, right]) {
+          if (slot) jobs.push({ slot, build: (raw) => buildHand(raw, slot, style), region: PART_REGIONS[slot.side] });
+        }
+      }
+    } catch (err) {
+      if (err instanceof PartError) throw new StepError(err.message);
+      throw err;
+    }
+
+    let raw = mesh.copyRaw();
+    const regions = new Map(before.regions);
+    // Expressions belong to the old face: a new head starts without them.
+    let expressions = kind === 'head' ? [] : before.expressions;
+    for (const job of jobs) {
+      let part: RawMesh;
+      try {
+        part = job.build(raw);
+      } catch (err) {
+        if (err instanceof PartError) throw new StepError(err.message);
+        throw err;
+      }
+      const cut = cutAway(raw, job.slot.inSlot);
+      const kept = cut.raw.positions.length / 3;
+      raw = appendPart(cut.raw, part);
+      const total = raw.positions.length / 3;
+      for (const [k, m] of regions) regions.set(k, carryThroughCut(m, 1, cut.map, total));
+      expressions = expressions.map((e) => ({ name: e.name, delta: carryThroughCut(e.delta, 3, cut.map, total) }));
+      const mask = new Uint8Array(total);
+      mask.fill(1, kept);
+      regions.set(job.region, mask);
+    }
+    const next = new SculptMesh(raw);
+    let rig = before.rig;
+    if (rig?.weights) rig = { ...rig, weights: autoSkin(next, rig) };
+    this.state = { ...before, mesh: next, rig, regions, expressions };
+    return { kind: 'model', model: before, bytes: (before.mesh?.byteSize ?? 0) + next.byteSize };
   }
 
   private expressionIndex(name: unknown, cmd: string): number {

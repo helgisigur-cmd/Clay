@@ -23,6 +23,7 @@ import { BoneToolIcon, PaintToolIcon, ShapeIcon, ToolIcon } from './icons';
 import { GodotTips, Palette, RecipePanel, WearPanel } from './PaintPanels';
 import { ProportionsPanel, anyGuide } from './Proportions';
 import { ExpressionsPanel } from './Expressions';
+import { BodyPartsPanel } from './BodyParts';
 import { ScriptPanel } from './ScriptPanel';
 import { VSlider } from './VSlider';
 import {
@@ -54,7 +55,7 @@ const PAINT_TOOL_HINTS: Record<PaintToolId, string> = {
   soften: 'Blurs hard colour edges',
 };
 
-type PanelId = 'script' | 'wear' | 'recipe' | 'godot' | 'template' | 'claude' | 'parts' | 'send' | 'learn' | 'proportions' | 'expressions';
+type PanelId = 'script' | 'wear' | 'recipe' | 'godot' | 'template' | 'claude' | 'parts' | 'send' | 'learn' | 'proportions' | 'expressions' | 'bodyparts';
 
 const BRIDGE_KEY = 'clay.bridge';
 
@@ -744,6 +745,19 @@ export function App({ clay }: { clay: Clay }) {
             onClose={() => setPanel(null)}
           />
         )}
+        {panel === 'bodyparts' && (
+          <BodyPartsPanel
+            clay={clay}
+            act={act}
+            onWorkOn={(region) => {
+              setPanel(null);
+              pickWorkspace('closeup');
+              setFocus({ region });
+              setTimeout(() => viewport.current?.lookAtFocus(), 60);
+            }}
+            onClose={() => setPanel(null)}
+          />
+        )}
         {model.editing && panel !== 'expressions' && (
           <div class="expr-banner" role="status">
             <span>Sculpting expression <strong>{model.editing}</strong></span>
@@ -1043,6 +1057,9 @@ export function App({ clay }: { clay: Clay }) {
           Proportions…
         </button>
         <ExpressionsButton on={panel === 'expressions' || !!model.editing} disabled={!model.mesh} onClick={() => { setSheet(null); togglePanel('expressions'); }} />
+        <button class={`side ${panel === 'bodyparts' ? 'on' : ''}`} data-guide="bodyparts" disabled={!model.mesh} onClick={() => { setSheet(null); togglePanel('bodyparts'); }} title="Put a ready-made head or hands on a figure">
+          Body parts…
+        </button>
         <button class="side" onClick={() => viewport.current?.frameModel()} title="Centre the view on the model">
           Centre
         </button>

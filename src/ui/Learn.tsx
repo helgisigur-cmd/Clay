@@ -7,7 +7,7 @@ import type { Area } from '../core/area';
 import type { GuideSettings } from '../view/ProportionGuide';
 import type { BoneToolId, BrushSettings, PaintToolId } from '../view/Viewport';
 import { Handbook } from './Handbook';
-import { BlockingPic, ClothLayerPic, ClothTensionPic, FaceFrontPic, FaceSidePic, FoldPic, ExpressionPic, HairStagesPic, HandStagesPic } from './Pictures';
+import { BlockingPic, ClothLayerPic, ClothTensionPic, FaceFrontPic, FaceSidePic, FoldPic, ExpressionPic, HandStylePic, HairStagesPic, HandStagesPic } from './Pictures';
 
 /* ==== Simple / Advanced =========================================================== */
 
@@ -817,6 +817,42 @@ export const GUIDES: Guide[] = [
       { text: 'Pick Puff and dab the knuckles and the pads of the fingertips.', show: ['fine-puff'], done: stroke('puff', 2) },
       { text: 'Pick Crease and draw short lines across each finger for the joints, and two lines across the palm.', show: ['fine-crease'], done: stroke('crease', 2) },
       { text: 'Pick Smooth and soften it. In a game small fingers blur together, so keep the gaps deep and paint them a little darker.', show: ['fine-smooth'], done: stroke('smooth') },
+    ],
+  },
+  {
+    id: 'parts',
+    kind: 'technique',
+    title: 'A character from parts',
+    blurb: 'Put a ready-made head and hands on a figure, then work on each part on its own.',
+    steps: [
+      figureStep,
+      {
+        text: 'Game characters are often built from parts that fit one skeleton: a head, hands, a body. Each part starts from a good model in the right proportions.',
+        show: [],
+        pic: () => <FaceFrontPic />,
+      },
+      { text: 'Tap Body parts… on the right. You see a map of the character.', show: ['bodyparts'], done: (c) => c.panel === 'bodyparts' || c.clay.model.regions.has('head') },
+      {
+        text: 'The head is picked on the map. Choose Realistic head (or Cartoon) and tap Put on. The old head comes off at the neck.',
+        show: ['part-put-on'],
+        done: (c) => c.newSteps.some((st) => st.cmd === 'part.add' && st.args.part === 'head'),
+      },
+      {
+        text: 'Now tap Left on the map (the character\'s left hand is on your right), pick a hand and Put on. Both hands go on, mirrored.',
+        show: ['map-left', 'part-put-on'],
+        pic: () => <HandStylePic />,
+        done: (c) => c.newSteps.some((st) => st.cmd === 'part.add' && st.args.part === 'hand'),
+      },
+      {
+        text: 'Tap Head on the map, then Work on it. Close-up opens on the head alone: the tools only reach the head.',
+        show: ['map-head', 'part-work-on'],
+        done: (c) => c.brush.mode === 'closeup' && !!c.focus && 'region' in c.focus && c.focus.region === 'head',
+      },
+      {
+        text: 'Shape it your way: Add clay for a stronger brow, Grab to lengthen the nose, Smooth. The proportions are already right, so you can concentrate on character.',
+        show: ['fine-smooth', 'tool-add'],
+        done: (c) => c.newSteps.filter((st) => st.cmd === 'sculpt').length >= 2,
+      },
     ],
   },
   {

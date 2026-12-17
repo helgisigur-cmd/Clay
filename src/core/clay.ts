@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { areaBox, areaEdgeLength, areaTriangles, type Area } from './area';
 import { exportGlb } from './exportGlb';
+import { PART_REGIONS, PART_STYLES } from './parts';
 import { EXPRESSION_STARTS, EXPRESSION_START_IDS, isExpressionStart, type Expression } from './expressions';
 import { gameReady, groundOffset, type ReadyIssue, type ReadyLevel, type ReadyReport } from './gameReady';
 import { TOOLS, isTool, quantize, type PathPoint, type Stroke, type Tool } from './mesh/brushes';
@@ -22,7 +23,8 @@ import { KNOWN_THINGS, formatScript, rigFor, suggestMood, suggestShape, type Cal
 /** The 3D view, when there is one: lets commands take pictures of the model. */
 export interface ClayView {
   /** A PNG of the model from a view, as a data: URL. */
-  screenshot(view: ScreenshotView, size: number): Promise<string>;
+  /** A picture from one side; with a box, of that box only (a part, close up). */
+  screenshot(view: ScreenshotView, size: number, box?: THREE.Box3): Promise<string>;
 }
 
 export type ScreenshotView = 'front' | 'back' | 'left' | 'right' | 'top' | 'three_quarter' | 'current';
@@ -1255,6 +1257,44 @@ const list: CommandDef[] = [
     },
   },
   {
+    name: 'part.add',
+    summary:
+      'Put a ready-made body part on the figure where its own was: a head (style realistic or cartoon) or hands ' +
+      '(style relaxed or open; side left, right or both). The old part is cut away at the neck or wrist. Parts follow ' +
+      'the classic proportions and become regions ("head", "left_hand", "right_hand") for Close-up. A new head starts without expressions.',
+    usage: 'part.add("head", style="realistic")  part.add("hand", style="relaxed", side="both")',
+    params: ['part', 'style', 'side'],
+    run(clay, args) {
+      const cmd = 'part.add';
+      unknownKeys(cmd, args, ['part', 'style', 'side']);
+      requireModel(clay, cmd);
+      const part = args.part;
+      if (part !== 'head' && part !== 'hand') throw new CommandError(`${cmd}: "part" must be head or hand.`);
+      const out: Record<string, unknown> = { part };
+      if (args.style !== undefined) out.style = args.style;
+      if (part === 'hand' && args.side !== undefined) out.side = args.side;
+      if (part === 'head' && args.side !== undefined) throw new CommandError(`${cmd}: a head has no side.`);
+      clay.pushStep({ cmd, args: out });
+      return partSummary(clay);
+    },
+  },
+  {
+    name: 'part.list',
+    summary: 'Which ready-made parts the figure has, and the parts and styles there are.',
+    usage: 'part.list()',
+    params: [],
+    run(clay, args) {
+      unknownKeys('part.list', args, []);
+      return {
+        ...partSummary(clay),
+        templates: {
+          head: Object.entries(PART_STYLES.head).map(([style, t]) => ({ style, ...t })),
+          hand: Object.entries(PART_STYLES.hand).map(([style, t]) => ({ style, ...t })),
+        },
+      };
+    },
+  },
+  {
     name: 'region.list',
     summary: 'List the named regions (share of the model, box, materials), and the body parts a skinned model offers.',
     usage: 'region.list()',
@@ -1328,17 +1368,19 @@ const list: CommandDef[] = [
     name: 'screenshot',
     summary:
       `A picture of the model as a PNG data URL. view: ${SCREENSHOT_VIEWS.join(', ')} ("left" looks at the model's own left side, +X). ` +
-      'size in pixels (default 512). Needs Clay open on a screen.',
-    usage: 'screenshot(view="front")',
-    params: ['view', 'size'],
+      'size in pixels (default 512). region (a named region like "head" or "left_hand") pictures that part close up. Needs Clay open on a screen.',
+    usage: 'screenshot(view="front", region="head")',
+    params: ['view', 'size', 'region'],
     run(clay, args) {
       const cmd = 'screenshot';
-      unknownKeys(cmd, args, ['view', 'size']);
+      unknownKeys(cmd, args, ['view', 'size', 'region']);
       const view = (args.view ?? 'three_quarter') as ScreenshotView;
       if (!SCREENSHOT_VIEWS.includes(view)) throw new CommandError(`${cmd}: "view" must be one of ${SCREENSHOT_VIEWS.join(', ')}.`);
       const size = Math.round(optionalNumber(cmd, args, 'size', 512, 64, 2048));
       if (!clay.view) throw new CommandError(`${cmd}: there is no screen here. Open Clay in a browser to take pictures.`);
-      return clay.view.screenshot(view, size).then((image) => ({ view, width: size, height: size, image }));
+      const region = optionalRegion(clay, cmd, args);
+      const box = region ? clay.areaInfo({ region }).box : undefined;
+      return clay.view.screenshot(view, size, box).then((image) => ({ view, width: size, height: size, image }));
     },
   },
   {
@@ -1668,6 +1710,11 @@ export function describe(clay: Clay): Description {
   };
 }
 
+function partSummary(clay: Clay): { parts: string[]; triangles: number } {
+  const parts = Object.values(PART_REGIONS).filter((r) => clay.model.regions.has(r));
+  return { parts, triangles: clay.model.triangles };
+}
+
 function expressionSummary(clay: Clay): { expressions: string[]; editing: string | null } {
   return { expressions: clay.model.expressions.map((e: Expression) => e.name), editing: clay.model.editing };
 }
@@ -1726,6 +1773,10 @@ export function stepLabel(step: Step): string {
       return 'Auto-skin';
     case 'bones.paint':
       return `${step.args.mode === 'remove' ? 'Less' : 'More'} ${String(step.args.bone)}`;
+    case 'part.add':
+      return step.args.part === 'head'
+        ? `Put on ${step.args.style === 'cartoon' ? 'cartoon' : 'realistic'} head`
+        : `Put on ${step.args.side === 'left' || step.args.side === 'right' ? `${step.args.side} hand` : 'hands'}`;
     case 'expression.new':
       return `New expression: ${String(step.args.name)}`;
     case 'expression.edit':

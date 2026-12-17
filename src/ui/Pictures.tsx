@@ -398,3 +398,20 @@ export function ExpressionPic() {
     </Pic>
   );
 }
+
+/** A hand from above: fingers gently curled, or straight and spread. */
+export function HandStylePic({ open = false }: { open?: boolean }) {
+  const fingers = open
+    ? ['M36,46 L22,10', 'M44,44 L42,6', 'M52,44 L60,8', 'M59,48 L74,18']
+    : ['M36,46 L30,18', 'M44,44 L43,14', 'M52,44 L56,16', 'M59,48 L66,26'];
+  return (
+    <Pic label={open ? 'An open hand with straight, spread fingers' : 'A relaxed hand with gently curled fingers'} w={100} h={100}>
+      <g fill="none" stroke={FORM} stroke-linecap="round" stroke-linejoin="round">
+        <path d="M36,96 L36,80 Q30,62 32,48 Q46,40 62,48 Q66,64 58,80 L58,96" stroke-width="2" />
+        {fingers.map((d, i) => <path key={i} d={d} stroke-width={open ? 7 : 8} />)}
+        {!open && [[30, 18], [43, 14], [56, 16], [66, 26]].map(([x, y], i) => <path key={i} d={`M${x - 4},${y + 6} q4,-3 8,0`} stroke={GUIDE} stroke-width="1.2" />)}
+        <path d={open ? 'M32,66 Q20,62 10,48' : 'M32,66 Q22,60 18,46'} stroke-width="7" />
+      </g>
+    </Pic>
+  );
+}

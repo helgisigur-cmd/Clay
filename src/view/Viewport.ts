@@ -173,7 +173,7 @@ export class Viewport {
     this.resize();
 
     this.showModel(true);
-    clay.view = { screenshot: (view, size) => Promise.resolve(this.screenshot(view, size)) };
+    clay.view = { screenshot: (view, size, box) => Promise.resolve(this.screenshot(view, size, box)) };
     this.updateHeightRange();
     this.unsubscribe = clay.onChange((reason) => {
       this.updateHeightRange();
@@ -309,8 +309,8 @@ export class Viewport {
    * "left" looks at the model's own left side (+X), as you would see it
    * standing on that side.
    */
-  screenshot(view: ScreenshotView, size: number): string {
-    const box = this.clay.model.mesh?.bounds() ?? new THREE.Box3(new THREE.Vector3(-0.5, 0, -0.5), new THREE.Vector3(0.5, 1, 0.5));
+  screenshot(view: ScreenshotView, size: number, part?: THREE.Box3): string {
+    const box = part && !part.isEmpty() ? part : this.clay.model.mesh?.bounds() ?? new THREE.Box3(new THREE.Vector3(-0.5, 0, -0.5), new THREE.Vector3(0.5, 1, 0.5));
     const centre = box.getCenter(new THREE.Vector3());
     const radius = Math.max(0.05, box.getSize(new THREE.Vector3()).length() / 2);
     let cam: THREE.PerspectiveCamera;

@@ -55,7 +55,7 @@ export function Handbook() {
           <li><strong>Eyes sit in sockets.</strong> Carve the socket, then add the eyeball, then a Ridge for the brow above it.</li>
           <li><strong>Cartoon faces</strong> bend the rules on purpose: big forehead, big low eyes, small nose and mouth. Pick a style and keep it for all your characters.</li>
         </ul>
-        <p class="small"><strong>In Clay:</strong> Proportions… shows these lines and blue shapes on your model. Carve sockets, Add clay for the nose, Pinch the bridge, Crease the mouth, Puff the lips, Ridge the brow. Lesson: <em>A face in proportion</em>.</p>
+        <p class="small"><strong>In Clay:</strong> Proportions… shows these lines and blue shapes on your model. Carve sockets, Add clay for the nose, Pinch the bridge, Crease the mouth, Puff the lips, Ridge the brow. Lesson: <em>A face in proportion</em>. Or start from a ready-made head in these proportions: <em>Body parts…</em> (lesson: <em>A character from parts</em>).</p>
       </Section>
 
       <Section title="3. Bodies">
@@ -116,7 +116,7 @@ export function Handbook() {
           <li><strong>The thumb</strong> starts low on the side of the palm, near the wrist, and points out at an angle.</li>
           <li><strong>Split, then shape:</strong> three Creases make four fingers; Pinch opens the gaps; Puff the knuckles and fingertip pads.</li>
         </ul>
-        <p class="small">Lesson: <em>Hands and fingers</em>.</p>
+        <p class="small">Lesson: <em>Hands and fingers</em>. Or start from a ready-made hand with five fingers: <em>Body parts…</em>.</p>
       </Section>
 
       <Section title="7. Expressions">

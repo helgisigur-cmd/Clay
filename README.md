@@ -64,7 +64,8 @@ lights up the one button it needs and moves on by itself when it is done.
 place eyes, nose, mouth and ears), **Clothes and folds** (a cloth layer, hems,
 collar, buttons, zigzag folds at the elbow, spiral folds on the forearm, pipe
 folds on the trousers), **Hair** (mass, clumps, strands), **Hands and
-fingers** and **Expressions: a face that talks** (a smile and an open mouth as
+fingers**, **A character from parts** (a ready-made head and hands, then
+each part on its own) and **Expressions: a face that talks** (a smile and an open mouth as
 blend shapes). Reading steps have a **Next** button. The **Handbook** is a
 reference: how sculptors work, heads and faces, bodies in head heights,
 clothes and the seven classic fold types (each with where it happens and which
@@ -85,6 +86,20 @@ when the model has bones and skin, else from where the neck narrows; a model
 with no neck (a sphere) is treated as all head. Guides stay on while you
 sculpt, follow the surface as it changes, and never go into the file sent to
 the game. The panel also explains each rule with pictures.
+
+**Body parts…** (Sculpt, on the right) builds a character from parts on a
+map of the figure: tap **Head**, **Left** or **Right** (the character's own
+sides), pick a starting model and **Put on**. Heads come **Realistic** (eyes
+halfway down, the face in thirds, five eye-widths across, ears from brow to
+nose, with eye sockets, eyeballs, nose, lips, ears and a jaw line) or
+**Cartoon** (a big skull, big eyes set low, a small nose and mouth); hands come
+**Relaxed** or **Open**, with five fingers and knuckles, both sides mirrored
+exactly. The old part is cut off at the neck or wrist and the hole closed; the
+new neck or wrist reaches into the body (the join shows as a line: hide it
+under a collar or cuffs). Parts are sized from the figure and placed at the Head
+and Hand joints when it has bones (the skin is set up again). Each part becomes
+a region, and **Work on it** opens it alone in Close-up. A new head starts
+without expressions. Torso, legs and feet are not parts yet.
 
 **Expressions…** (Sculpt and Close-up, on the right) makes blend shapes: the
 same face shaped another way (a smile, an open mouth, raised brows) that the
@@ -285,6 +300,8 @@ detail there only. Paint commands: `paint.brush`,
 `paint.region`, `paint.swap`, `sculpt.region`. Expressions: `expression.new(name,
 start="smile")`, `expression.edit`, `expression.done`, `expression.rename`,
 `expression.delete`, `expression.list`, `expression.preview(mix={"Smile": 0.5})`.
+Body parts: `part.add("head", style="realistic")`, `part.add("hand", style="relaxed",
+side="both")`, `part.list`. `screenshot(view="front", region="head")` pictures one part close up.
 Words: `make`, `paint.mood`.
 Checking: `check()` is the game-ready meter; `ground(centre=true)` and
 `move(by=[x, y, z])` move the whole model (bones too). `export(bake=1024,

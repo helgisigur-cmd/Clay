@@ -5,15 +5,17 @@ import type { RawMesh } from './baseMeshes';
  * with "surface nets": one vertex per grid cell the surface passes through,
  * and one quad for every grid edge it crosses.
  *
- * The grid is centred on x = 0 and the field must be mirror-symmetric
- * (f(-x, y, z) = f(x, y, z)); the left half of the mesh is then made an exact
- * mirror image of the right half, as Clay's other starting shapes are.
+ * The grid is centred on x = 0. With `symmetric` (the default) the field
+ * must be mirror-symmetric (f(-x, y, z) = f(x, y, z)); the left half of the
+ * mesh is then made an exact mirror image of the right half, as Clay's other
+ * starting shapes are. Without it any field works (a hand).
  */
 export function surfaceNets(
   field: (x: number, y: number, z: number) => number,
   min: [number, number, number],
   max: [number, number, number],
   h: number,
+  symmetric = true,
 ): RawMesh {
   const hx = Math.max(Math.abs(min[0]), Math.abs(max[0]));
   const nxHalf = Math.ceil(hx / h) + 1;
@@ -64,13 +66,14 @@ export function surfaceNets(
     }
     return [px / n, py / n, pz / n];
   };
-  for (let i = nxHalf; i < nx; i++) {
+  for (let i = symmetric ? nxHalf : 0; i < nx; i++) {
     for (let j = 0; j < ny; j++) {
       for (let k = 0; k < nz; k++) {
         const p = vertexIn(i, j, k);
         if (!p) continue;
         cellIndex[cell(i, j, k)] = positions.length / 3;
         positions.push(p[0], p[1], p[2]);
+        if (!symmetric) continue;
         // Its mirror image on the left, exactly.
         cellIndex[cell(nx - 1 - i, j, k)] = positions.length / 3;
         positions.push(-p[0], p[1], p[2]);

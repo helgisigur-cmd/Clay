@@ -1259,21 +1259,23 @@ const list: CommandDef[] = [
   {
     name: 'part.add',
     summary:
-      'Put a ready-made body part on the figure where its own was: a head (style realistic or cartoon) or hands ' +
-      '(style relaxed or open; side left, right or both). The old part is cut away at the neck or wrist. Parts follow ' +
-      'the classic proportions and become regions ("head", "left_hand", "right_hand") for Close-up. A new head starts without expressions.',
-    usage: 'part.add("head", style="realistic")  part.add("hand", style="relaxed", side="both")',
+      'Put a ready-made body part on the figure where its own was: a head (style realistic or cartoon), hands ' +
+      '(style relaxed or open; side left, right or both), feet (style bare or boot; side left, right or both) or a torso ' +
+      '(style masculine or feminine). The old part is cut away at the neck, wrist, ankle, or (torso) at the neck, shoulders and hips. ' +
+      'Parts follow the classic proportions and become regions ("head", "left_hand", "right_hand", "left_foot", "right_foot", "torso") ' +
+      'for Close-up. A new head starts without expressions. A torso needs the arms held out (T-pose).',
+    usage: 'part.add("head", style="realistic")  part.add("hand", style="relaxed", side="both")  part.add("foot", style="boot")  part.add("torso", style="feminine")',
     params: ['part', 'style', 'side'],
     run(clay, args) {
       const cmd = 'part.add';
       unknownKeys(cmd, args, ['part', 'style', 'side']);
       requireModel(clay, cmd);
       const part = args.part;
-      if (part !== 'head' && part !== 'hand') throw new CommandError(`${cmd}: "part" must be head or hand.`);
+      if (part !== 'head' && part !== 'hand' && part !== 'foot' && part !== 'torso') throw new CommandError(`${cmd}: "part" must be head, hand, foot or torso.`);
       const out: Record<string, unknown> = { part };
       if (args.style !== undefined) out.style = args.style;
-      if (part === 'hand' && args.side !== undefined) out.side = args.side;
-      if (part === 'head' && args.side !== undefined) throw new CommandError(`${cmd}: a head has no side.`);
+      if ((part === 'head' || part === 'torso') && args.side !== undefined) throw new CommandError(`${cmd}: a ${part} has no side.`);
+      if (args.side !== undefined) out.side = args.side;
       clay.pushStep({ cmd, args: out });
       return partSummary(clay);
     },
@@ -1290,6 +1292,8 @@ const list: CommandDef[] = [
         templates: {
           head: Object.entries(PART_STYLES.head).map(([style, t]) => ({ style, ...t })),
           hand: Object.entries(PART_STYLES.hand).map(([style, t]) => ({ style, ...t })),
+          foot: Object.entries(PART_STYLES.foot).map(([style, t]) => ({ style, ...t })),
+          torso: Object.entries(PART_STYLES.torso).map(([style, t]) => ({ style, ...t })),
         },
       };
     },
@@ -1773,10 +1777,14 @@ export function stepLabel(step: Step): string {
       return 'Auto-skin';
     case 'bones.paint':
       return `${step.args.mode === 'remove' ? 'Less' : 'More'} ${String(step.args.bone)}`;
-    case 'part.add':
-      return step.args.part === 'head'
-        ? `Put on ${step.args.style === 'cartoon' ? 'cartoon' : 'realistic'} head`
-        : `Put on ${step.args.side === 'left' || step.args.side === 'right' ? `${step.args.side} hand` : 'hands'}`;
+    case 'part.add': {
+      const a = step.args;
+      if (a.part === 'head') return `Put on ${a.style === 'cartoon' ? 'cartoon' : 'realistic'} head`;
+      if (a.part === 'torso') return `Put on ${a.style === 'feminine' ? 'curvy' : 'broad'} torso`;
+      const one = a.side === 'left' || a.side === 'right';
+      if (a.part === 'foot') return `Put on ${one ? `${String(a.side)} ` : ''}${a.style === 'boot' ? (one ? 'boot' : 'boots') : one ? 'foot' : 'feet'}`;
+      return `Put on ${one ? `${String(a.side)} hand` : 'hands'}`;
+    }
     case 'expression.new':
       return `New expression: ${String(step.args.name)}`;
     case 'expression.edit':

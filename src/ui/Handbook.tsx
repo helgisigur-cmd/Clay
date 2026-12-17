@@ -66,8 +66,10 @@ export function Handbook() {
           <li><strong>Arms hanging:</strong> elbows at the navel, wrists at the crotch, fingertips at mid-thigh.</li>
           <li><strong>Shoulders</strong> are about two heads wide on a man, a bit less on a woman; hips are about as wide as the shoulders on a woman.</li>
           <li><strong>Nothing is a tube.</strong> Legs and arms taper and curve: the calf bulges at the back, the shin is straight at the front.</li>
+          <li><strong>The torso is two boxes:</strong> the ribcage and the pelvis, joined by the soft waist. Find them first; chest, shoulder blades and the groove of the spine sit on them.</li>
+          <li><strong>A foot</strong> is about as long as the forearm (a sixth of the body). The heel is a quarter of it, behind the ankle; the arch lifts on the inside, the big toe is on the inside too, and the inner ankle bone sits higher than the outer one.</li>
         </ul>
-        <p class="small"><strong>In Clay:</strong> Proportions… → Body in heads draws a line at each head height and tells you how many heads tall your figure is.</p>
+        <p class="small"><strong>In Clay:</strong> Proportions… → Body in heads draws a line at each head height and tells you how many heads tall your figure is. Body parts… puts on a ready-made torso (broad or curvy) and feet (bare or boots) in these proportions.</p>
       </Section>
 
       <Section title="4. Clothes">

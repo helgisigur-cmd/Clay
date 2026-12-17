@@ -415,3 +415,52 @@ export function HandStylePic({ open = false }: { open?: boolean }) {
     </Pic>
   );
 }
+
+/** A foot from the side, toes to the right: bare (heel, arch, ankle bone, toes) or a boot. */
+export function FootStylePic({ boot = false }: { boot?: boolean }) {
+  return (
+    <Pic label={boot ? 'A boot from the side: shaft, rounded toe, sole and heel' : 'A bare foot from the side: heel, arch, ankle bone and toes'} w={100} h={100}>
+      <g fill="none" stroke={FORM} stroke-linecap="round" stroke-linejoin="round" stroke-width="2">
+        {boot ? (
+          <>
+            <path d="M30,6 L30,62 Q20,66 20,78 L20,84 L88,84 Q94,84 92,76 Q88,66 66,62 Q54,58 52,46 L52,6" />
+            <path d="M28,6 L54,6" stroke={GUIDE} stroke-width="1.4" />
+            <path d="M18,84 L18,92 L38,92 L40,88 L92,88 L92,84" />
+          </>
+        ) : (
+          <>
+            <path d="M34,4 L34,58 Q22,64 22,76 Q22,86 32,86 L48,86 Q56,80 64,86 L90,86 Q96,84 94,78 Q90,72 76,70 Q60,66 54,50 L50,4" />
+            <circle cx="40" cy="60" r="4" stroke={GUIDE} stroke-width="1.4" />
+            <path d="M44,86 Q56,78 66,86" stroke={BLUE} stroke-width="1.4" />
+            <path d="M80,74 L80,86 M86,76 L86,86" stroke-width="1.2" />
+          </>
+        )}
+      </g>
+    </Pic>
+  );
+}
+
+/** A torso from the front: broad (wide shoulders and ribcage) or curvy (narrow waist, wider hips). */
+export function TorsoStylePic({ curvy = false }: { curvy?: boolean }) {
+  return (
+    <Pic label={curvy ? 'A curvy torso: narrower waist and wider hips' : 'A broad torso: wide shoulders and ribcage, narrow hips'} w={100} h={100}>
+      <g fill="none" stroke={FORM} stroke-linecap="round" stroke-linejoin="round" stroke-width="2">
+        {curvy ? (
+          <>
+            <path d="M44,6 L44,14 Q30,16 22,22 L10,24 M56,6 L56,14 Q70,16 78,22 L90,24" />
+            <path d="M24,24 Q28,44 34,54 Q26,70 26,86 L40,94 M76,24 Q72,44 66,54 Q74,70 74,86 L60,94" />
+            <path d="M34,36 Q40,46 48,40 M52,40 Q60,46 66,36" stroke={GUIDE} stroke-width="1.4" />
+          </>
+        ) : (
+          <>
+            <path d="M44,6 L44,14 Q26,14 16,20 L6,22 M56,6 L56,14 Q74,14 84,20 L94,22" />
+            <path d="M18,22 Q22,46 32,60 Q32,74 34,88 L42,94 M82,22 Q78,46 68,60 Q68,74 66,88 L58,94" />
+            <path d="M30,32 Q40,40 50,34 Q60,40 70,32" stroke={GUIDE} stroke-width="1.4" />
+          </>
+        )}
+        <path d="M30,18 L46,20 M70,18 L54,20" stroke={GUIDE} stroke-width="1.2" />
+        <circle cx="50" cy="66" r="1.6" stroke={BLUE} />
+      </g>
+    </Pic>
+  );
+}

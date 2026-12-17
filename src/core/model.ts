@@ -2,8 +2,8 @@ import type * as THREE from 'three';
 import { areaTriangles, isArea, regionWeights, spotWeights, type Area } from './area';
 import { buildBaseMesh } from './mesh/baseMeshes';
 import {
-  PartError, appendPart, buildHand, buildHead, carryThroughCut, cutAway, handSlot, headSlot, isHandSide, isHandStyle, isHeadStyle, isPartKind, mirrorSlot,
-  PART_REGIONS, type HandSlot, type HeadSlot,
+  PartError, appendPart, buildFoot, buildHand, buildHead, buildTorso, carryThroughCut, cutAway, footSlot, handSlot, headSlot, isFootStyle, isHandSide,
+  isHandStyle, isHeadStyle, isPartKind, isTorsoStyle, mirrorSlot, torsoSlot, PART_REGIONS, TORSO_SHARE, type HandSlot, type HeadSlot, type TorsoSlot,
 } from './parts';
 import type { RawMesh } from './mesh/baseMeshes';
 import { isExpressionName, isExpressionStart, starterDelta, subdivideDelta, type Expression } from './expressions';
@@ -423,23 +423,40 @@ export class Engine {
     const mesh = this.requireMesh('part');
     const before = this.state;
     const kind = args.part;
-    if (!isPartKind(kind)) throw new StepError('part: "part" must be head or hand.');
-    const jobs: { slot: HeadSlot | HandSlot; build: (raw: RawMesh) => RawMesh; region: string }[] = [];
+    if (!isPartKind(kind)) throw new StepError('part: "part" must be head, hand, foot or torso.');
+    type Slot = HeadSlot | HandSlot | TorsoSlot;
+    const jobs: { slot: Slot; build: (raw: RawMesh, slot: Slot) => RawMesh; region: string; share?: number }[] = [];
     try {
+      if (kind === 'head' || kind === 'torso') {
+        if (args.side !== undefined) throw new StepError(`part: a ${kind} has no "side".`);
+      }
       if (kind === 'head') {
         const style = args.style ?? 'realistic';
         if (!isHeadStyle(style)) throw new StepError('part: a head\'s "style" is realistic or cartoon.');
         const slot = headSlot(mesh, before.rig);
-        jobs.push({ slot, build: (raw) => buildHead(raw, slot, style), region: PART_REGIONS.head });
+        jobs.push({ slot, build: (raw, at) => buildHead(raw, at as HeadSlot, style), region: PART_REGIONS.head });
+      } else if (kind === 'torso') {
+        const style = args.style ?? 'masculine';
+        if (!isTorsoStyle(style)) throw new StepError('part: a torso\'s "style" is masculine or feminine.');
+        const slot = torsoSlot(mesh, before.rig);
+        jobs.push({ slot, build: (raw, at) => buildTorso(raw, at as TorsoSlot, style), region: PART_REGIONS.torso, share: TORSO_SHARE });
       } else {
-        const style = args.style ?? 'relaxed';
-        if (!isHandStyle(style)) throw new StepError('part: a hand\'s "style" is relaxed or open.');
+        const foot = kind === 'foot';
+        const style = args.style ?? (foot ? 'bare' : 'relaxed');
+        if (foot && !isFootStyle(style)) throw new StepError('part: a foot\'s "style" is bare or boot.');
+        if (!foot && !isHandStyle(style)) throw new StepError('part: a hand\'s "style" is relaxed or open.');
         const side = args.side ?? 'both';
         if (!isHandSide(side)) throw new StepError('part: "side" is left, right or both.');
-        const left = side !== 'right' ? handSlot(mesh, before.rig, 'left') : null;
-        const right = side === 'right' ? handSlot(mesh, before.rig, 'right') : side === 'both' ? mirrorSlot(left!) : null;
+        const find = foot ? footSlot : handSlot;
+        const left = side !== 'right' ? find(mesh, before.rig, 'left') : null;
+        const right = side === 'right' ? find(mesh, before.rig, 'right') : side === 'both' ? mirrorSlot(left!) : null;
         for (const slot of [left, right]) {
-          if (slot) jobs.push({ slot, build: (raw) => buildHand(raw, slot, style), region: PART_REGIONS[slot.side] });
+          if (!slot) continue;
+          if (foot) {
+            jobs.push({ slot, build: (raw, at) => buildFoot(raw, at as HandSlot, style as 'bare' | 'boot'), region: slot.side === 'left' ? PART_REGIONS.leftFoot : PART_REGIONS.rightFoot });
+          } else {
+            jobs.push({ slot, build: (raw, at) => buildHand(raw, at as HandSlot, style as 'relaxed' | 'open'), region: PART_REGIONS[slot.side] });
+          }
         }
       }
     } catch (err) {
@@ -452,14 +469,18 @@ export class Engine {
     // Expressions belong to the old face: a new head starts without them.
     let expressions = kind === 'head' ? [] : before.expressions;
     for (const job of jobs) {
+      // An earlier part of the same kind goes whole, wherever it reaches.
+      const old = regions.get(job.region);
+      const inSlot = old ? (q: Float32Array, v: number) => old[v] === 1 || job.slot.inSlot(q, v) : job.slot.inSlot;
+      const slot = { ...job.slot, inSlot };
       let part: RawMesh;
       try {
-        part = job.build(raw);
+        part = job.build(raw, slot);
       } catch (err) {
         if (err instanceof PartError) throw new StepError(err.message);
         throw err;
       }
-      const cut = cutAway(raw, job.slot.inSlot);
+      const cut = cutAway(raw, inSlot, job.share);
       const kept = cut.raw.positions.length / 3;
       raw = appendPart(cut.raw, part);
       const total = raw.positions.length / 3;

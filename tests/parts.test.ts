@@ -138,14 +138,71 @@ describe('body parts', () => {
     expect(() => clay.run('part.add', { part: 'head' })).toThrow(/figure with a neck/);
     expect(() => clay.run('part.add', { part: 'hand' })).toThrow(/Hands go on a figure/);
     const fig = figure();
-    expect(() => fig.run('part.add', { part: 'foot' })).toThrow(/head or hand/);
+    expect(() => fig.run('part.add', { part: 'tail' })).toThrow(/head, hand, foot or torso/);
+    expect(() => fig.run('part.add', { part: 'torso', side: 'left' })).toThrow(/no side/);
+    expect(() => fig.run('part.add', { part: 'foot', style: 'sandal' })).toThrow(/bare or boot/);
+    expect(() => clay.run('part.add', { part: 'foot' })).toThrow(/Feet go on a figure/);
+    expect(() => clay.run('part.add', { part: 'torso' })).toThrow(/A torso goes on a figure/);
     expect(() => fig.run('part.add', { part: 'head', style: 'anime' })).toThrow(/realistic or cartoon/);
   });
+
+  it('puts on two feet that mirror each other, standing on the ground', () => {
+    for (const style of ['bare', 'boot']) {
+      const clay = figure();
+      clay.run('part.add', { part: 'foot', style });
+      expect(openEdges(clay)).toBe(0);
+      const left = regionSize(clay, 'left_foot'), right = regionSize(clay, 'right_foot');
+      expect(left).toBe(right);
+      expect(left).toBeGreaterThan(3000);
+      const p = clay.model.mesh!.positions, L = clay.model.regions.get('left_foot')!;
+      let minY = Infinity, minZ = Infinity, maxZ = -Infinity;
+      for (let v = 0; v < L.length; v++) {
+        if (!L[v]) continue;
+        minY = Math.min(minY, p[v * 3 + 1]);
+        minZ = Math.min(minZ, p[v * 3 + 2]);
+        maxZ = Math.max(maxZ, p[v * 3 + 2]);
+      }
+      // On the ground, a foot about 15% of the body's height long, toes to the front.
+      expect(Math.abs(minY - clay.model.mesh!.bounds().min.y)).toBeLessThan(0.01);
+      expect(maxZ - minZ).toBeGreaterThan(0.22);
+      expect(maxZ - minZ).toBeLessThan(0.32);
+      expect(maxZ).toBeGreaterThan(0.12);
+      expect(minZ).toBeLessThan(-0.06);
+    }
+  }, 30_000);
+
+  it('puts on a torso, replaces it cleanly, and other parts still go on afterwards', () => {
+    const clay = figure();
+    clay.run('expression.new', { name: 'smile', start: 'smile' });
+    clay.run('part.add', { part: 'torso' });
+    expect(openEdges(clay)).toBe(0);
+    const once = regionSize(clay, 'torso');
+    expect(once).toBeGreaterThan(8000);
+    // The face is untouched, so its expressions stay.
+    expect(clay.model.expressions.map((e) => e.name)).toEqual(['smile']);
+    const tris = clay.model.mesh!.index.length / 3;
+    clay.run('part.add', { part: 'torso', style: 'feminine' });
+    expect(openEdges(clay)).toBe(0);
+    expect(Math.abs(clay.model.mesh!.index.length / 3 - tris)).toBeLessThan(0.1 * tris);
+    clay.run('part.add', { part: 'head' });
+    clay.run('part.add', { part: 'hand' });
+    clay.run('part.add', { part: 'foot' });
+    expect(openEdges(clay)).toBe(0);
+    for (const r of ['torso', 'head', 'left_hand', 'right_hand', 'left_foot', 'right_foot']) expect(regionSize(clay, r)).toBeGreaterThan(2000);
+    expect(headFrame(clay.model.mesh!).source).toBe('neck');
+    // The torso is mirror-symmetric.
+    const p = clay.model.mesh!.positions, T = clay.model.regions.get('torso')!;
+    let sx = 0;
+    for (let v = 0; v < T.length; v++) if (T[v]) sx += p[v * 3];
+    expect(Math.abs(sx / regionSize(clay, 'torso'))).toBeLessThan(1e-4);
+  }, 30_000);
 
   it('exports a figure with new parts as a valid game file', async () => {
     const clay = figure();
     clay.run('part.add', { part: 'head' });
     clay.run('part.add', { part: 'hand' });
+    clay.run('part.add', { part: 'torso', style: 'feminine' });
+    clay.run('part.add', { part: 'foot', style: 'boot' });
     clay.run('bones.template', { template: 'human' });
     clay.run('bones.autoskin');
     clay.run('budget', { budget: 'character' });
@@ -153,5 +210,5 @@ describe('body parts', () => {
     const report = await validator.validateBytes(new Uint8Array(file.data));
     expect(report.issues.messages.filter((m: { severity: number }) => m.severity === 0)).toEqual([]);
     expect(file.triangles).toBeLessThanOrEqual(10_000);
-  });
+  }, 30_000);
 });

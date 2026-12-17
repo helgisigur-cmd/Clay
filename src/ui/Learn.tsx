@@ -7,7 +7,7 @@ import type { Area } from '../core/area';
 import type { GuideSettings } from '../view/ProportionGuide';
 import type { BoneToolId, BrushSettings, PaintToolId } from '../view/Viewport';
 import { Handbook } from './Handbook';
-import { BlockingPic, ClothLayerPic, ClothTensionPic, FaceFrontPic, FaceSidePic, FoldPic, ExpressionPic, HandStylePic, HairStagesPic, HandStagesPic } from './Pictures';
+import { BlockingPic, ClothLayerPic, ClothTensionPic, FaceFrontPic, FaceSidePic, FoldPic, ExpressionPic, HandStylePic, HairStagesPic, HandStagesPic, FootStylePic, TorsoStylePic } from './Pictures';
 
 /* ==== Simple / Advanced =========================================================== */
 
@@ -823,11 +823,11 @@ export const GUIDES: Guide[] = [
     id: 'parts',
     kind: 'technique',
     title: 'A character from parts',
-    blurb: 'Put a ready-made head and hands on a figure, then work on each part on its own.',
+    blurb: 'Put a ready-made head, hands, torso and feet on a figure, then work on each part on its own.',
     steps: [
       figureStep,
       {
-        text: 'Game characters are often built from parts that fit one skeleton: a head, hands, a body. Each part starts from a good model in the right proportions.',
+        text: 'Game characters are often built from parts that fit one skeleton: a head, hands, a torso, feet. Each part starts from a good model in the right proportions.',
         show: [],
         pic: () => <FaceFrontPic />,
       },
@@ -842,6 +842,18 @@ export const GUIDES: Guide[] = [
         show: ['map-left', 'part-put-on'],
         pic: () => <HandStylePic />,
         done: (c) => c.newSteps.some((st) => st.cmd === 'part.add' && st.args.part === 'hand'),
+      },
+      {
+        text: 'Tap Torso on the map, pick Broad or Curvy torso and Put on. It is cut away at the neck, both shoulders and both hips, and the new one fits there.',
+        show: ['map-torso', 'part-put-on'],
+        pic: () => <TorsoStylePic />,
+        done: (c) => c.newSteps.some((st) => st.cmd === 'part.add' && st.args.part === 'torso'),
+      },
+      {
+        text: 'Tap Left down by the legs (a foot), pick Bare foot or Boot and Put on. Both feet go on, standing on the ground.',
+        show: ['map-leftFoot', 'part-put-on'],
+        pic: () => <FootStylePic />,
+        done: (c) => c.newSteps.some((st) => st.cmd === 'part.add' && st.args.part === 'foot'),
       },
       {
         text: 'Tap Head on the map, then Work on it. Close-up opens on the head alone: the tools only reach the head.',

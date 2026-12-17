@@ -170,6 +170,10 @@ export function GodotTips({ onClose }: { onClose(): void }) {
           <strong>Changing a material in Godot:</strong> double-click the .glb to open <em>Advanced Import Settings</em>, pick the material
           and save it as an external file, so your changes survive the next export.
         </li>
+        <li>
+          <strong>Expressions</strong> arrive as the mesh's <em>blend shapes</em> (same names). Select the mesh: they are under Blend Shapes in the
+          Inspector (0 to 1), and an AnimationPlayer can key them for talking and reactions.
+        </li>
         <li><strong>Updating the model:</strong> Send to game again with the same name and replace the old file; Godot reimports it.</li>
         <li>
           <strong>Skeletons:</strong> a model with bones arrives as a <em>Skeleton3D</em> with the mesh under it. Bones need

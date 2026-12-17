@@ -63,11 +63,12 @@ lights up the one button it needs and moves on by itself when it is done.
 **Big shapes first**, **A face in proportion** (uses the proportion guides to
 place eyes, nose, mouth and ears), **Clothes and folds** (a cloth layer, hems,
 collar, buttons, zigzag folds at the elbow, spiral folds on the forearm, pipe
-folds on the trousers), **Hair** (mass, clumps, strands) and **Hands and
-fingers**. Reading steps have a **Next** button. The **Handbook** is a
+folds on the trousers), **Hair** (mass, clumps, strands), **Hands and
+fingers** and **Expressions: a face that talks** (a smile and an open mouth as
+blend shapes). Reading steps have a **Next** button. The **Handbook** is a
 reference: how sculptors work, heads and faces, bodies in head heights,
 clothes and the seven classic fold types (each with where it happens and which
-Clay tools make it), hair, hands, which tool for what, and getting it
+Clay tools make it), hair, hands, expressions, which tool for what, and getting it
 game-ready. It retells classic figure-drawing and sculpting teaching (Loomis's
 head proportions, Hogarth's fold types) in its own words. Short **tips** show
 up a couple of times ever and fade out.
@@ -84,6 +85,18 @@ when the model has bones and skin, else from where the neck narrows; a model
 with no neck (a sphere) is treated as all head. Guides stay on while you
 sculpt, follow the surface as it changes, and never go into the file sent to
 the game. The panel also explains each rule with pictures.
+
+**Expressions…** (Sculpt and Close-up, on the right) makes blend shapes: the
+same face shaped another way (a smile, an open mouth, raised brows) that the
+game mixes in with a slider, so a character can talk and react. **New
+expression** starts from Smile, Sad, Angry, Brows up, Mouth open (the jaw turns
+on a hinge in front of the ears), Oo, Ee or Blank; the starts are placed with
+the same rules as Proportions, so they are a rough first try. **Sculpt** shows
+the expression on the model so the ordinary tools shape it (Reset area goes
+back to the neutral face); **Done** keeps it. Bones, detail and sending wait
+until Done. A slider per expression previews a mix without changing the
+model. Expressions follow the model to more detail and are kept in the
+project file. Blinking needs separate eyelids, which come with body parts.
 
 **Sculpt tools:** Add clay, Carve, Smooth, Grab, Flatten, Pinch, and **Reset
 area**, which brushes a spoiled part back towards the starting shape. Size and
@@ -148,7 +161,8 @@ front facing +Z, mesh named after the project. On a tablet it opens the share sh
 (Save to Files, a synced cloud folder); on a desktop it downloads. Put it in
 your Godot project's `assets` folder and Godot imports it. Paint goes along as
 vertex colour (`COLOR_0`), a skinned model carries its skeleton and weights
-(`JOINTS_0`/`WEIGHTS_0`, bones resting unrotated at their joints), and each preset becomes its own material with its
+(`JOINTS_0`/`WEIGHTS_0`, bones resting unrotated at their joints), expressions
+travel as named morph targets (Godot: blend shapes, with the same names), and each preset becomes its own material with its
 roughness and metalness (`earth_crate_wet_wood`, …). **File → Godot tips**
 has a short import checklist; if a model ever shows up white in Godot, turn on
 the material's *Vertex Color → Use as Albedo*.
@@ -268,7 +282,10 @@ detail there only. Paint commands: `paint.brush`,
 `bones.list`, `bones.move`, `bones.fit`, `bones.autoskin`, `bones.paint`,
 `bones.weights`, `bones.pose`, `bones.rest`, `bones.suggest`. Parts: `region.part`,
 `region.box`, `region.sphere`, `region.bones`, `region.delete`, `region.list`,
-`paint.region`, `paint.swap`, `sculpt.region`. Words: `make`, `paint.mood`.
+`paint.region`, `paint.swap`, `sculpt.region`. Expressions: `expression.new(name,
+start="smile")`, `expression.edit`, `expression.done`, `expression.rename`,
+`expression.delete`, `expression.list`, `expression.preview(mix={"Smile": 0.5})`.
+Words: `make`, `paint.mood`.
 Checking: `check()` is the game-ready meter; `ground(centre=true)` and
 `move(by=[x, y, z])` move the whole model (bones too). `export(bake=1024,
 lods=true)` bakes the paint and adds lighter versions.

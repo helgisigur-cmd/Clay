@@ -7,7 +7,7 @@ import type { Area } from '../core/area';
 import type { GuideSettings } from '../view/ProportionGuide';
 import type { BoneToolId, BrushSettings, PaintToolId } from '../view/Viewport';
 import { Handbook } from './Handbook';
-import { BlockingPic, ClothLayerPic, ClothTensionPic, FaceFrontPic, FaceSidePic, FoldPic, HairStagesPic, HandStagesPic } from './Pictures';
+import { BlockingPic, ClothLayerPic, ClothTensionPic, FaceFrontPic, FaceSidePic, FoldPic, ExpressionPic, HairStagesPic, HandStagesPic } from './Pictures';
 
 /* ==== Simple / Advanced =========================================================== */
 
@@ -817,6 +817,43 @@ export const GUIDES: Guide[] = [
       { text: 'Pick Puff and dab the knuckles and the pads of the fingertips.', show: ['fine-puff'], done: stroke('puff', 2) },
       { text: 'Pick Crease and draw short lines across each finger for the joints, and two lines across the palm.', show: ['fine-crease'], done: stroke('crease', 2) },
       { text: 'Pick Smooth and soften it. In a game small fingers blur together, so keep the gaps deep and paint them a little darker.', show: ['fine-smooth'], done: stroke('smooth') },
+    ],
+  },
+  {
+    id: 'expressions',
+    kind: 'technique',
+    title: 'Expressions: a face that talks',
+    blurb: 'Make a smile and an open mouth the game can mix in (blend shapes).',
+    steps: [
+      figureStep,
+      {
+        text: 'An expression is the same face shaped another way. Your model stays neutral; the game slides each expression in and out, so a face can smile, talk and frown.',
+        show: [],
+        pic: () => <ExpressionPic />,
+      },
+      { text: 'Tap Expressions… on the right.', show: ['expressions'], done: (c) => c.panel === 'expressions' || c.clay.model.expressions.length > 0 },
+      {
+        text: 'Under New expression, tap Smile. Clay finds the mouth and cheeks with the proportion rules and makes a first try.',
+        show: ['expr-new-smile'],
+        done: (c) => c.clay.model.expressions.length > 0,
+      },
+      {
+        text: 'Move its slider to about halfway. That is what the game does: 0 is the neutral face, 100% the full smile.',
+        show: [],
+        done: (c) => [...c.clay.expressionMix.values()].some((w) => w > 0.1 && w < 0.9),
+      },
+      { text: 'Tap Sculpt under the smile to shape it yourself.', show: ['expr-sculpt-Smile'], done: (c) => !!c.clay.model.editing },
+      {
+        text: 'Pick Add clay and push the cheeks up under the eyes: a real smile lifts the cheeks too. Mirror keeps both sides even.',
+        show: ['tool-add'],
+        done: stroke('add', 2),
+      },
+      { text: 'Tap Done. The smile is kept and the face goes back to neutral.', show: ['expression-done'], done: (c) => !c.clay.model.editing },
+      {
+        text: 'Now tap Mouth open. With Mouth open, Ee and Oo a character can talk; in Godot they are blend shapes you can animate.',
+        show: ['expr-new-jaw_open'],
+        done: (c) => c.clay.model.expressions.length >= 2,
+      },
     ],
   },
 ];

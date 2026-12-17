@@ -5,6 +5,7 @@ import { MeshoptSimplifier } from 'meshoptimizer';
 import { presetName } from './mesh/paint';
 import type { SculptMesh } from './mesh/SculptMesh';
 import type { Model } from './model';
+import type { Expression } from './expressions';
 import { topFour, type Rig } from './rig';
 import { slugify } from './project';
 import { bakePaint } from './bake';
@@ -36,6 +37,55 @@ export interface ExportOptions {
 
 /** Edges sharper than this stay sharp in the game; softer ones are smoothed. */
 const CREASE_ANGLE = THREE.MathUtils.degToRad(50);
+const SOURCE = 'sourceVertex';
+
+/**
+ * Turn the expressions into glTF morph targets (Godot: blend shapes) on the
+ * game mesh: how far each game point moves, and how its normal turns.
+ */
+function addMorphTargets(geometry: THREE.BufferGeometry, expressions: readonly Expression[]): number {
+  const src = geometry.getAttribute(SOURCE) as THREE.BufferAttribute;
+  geometry.deleteAttribute(SOURCE);
+  if (!expressions.length) return 0;
+  const n = src.count;
+  const pos = geometry.getAttribute('position') as THREE.BufferAttribute;
+  const normalsOf = (p: Float32Array) => {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(p, 3));
+    g.setIndex(geometry.index);
+    g.computeVertexNormals();
+    const out = (g.getAttribute('normal') as THREE.BufferAttribute).array as Float32Array;
+    g.dispose();
+    return out;
+  };
+  const neutral = Float32Array.from(pos.array as Float32Array);
+  const neutralNormals = normalsOf(neutral);
+  const positions: THREE.BufferAttribute[] = [];
+  const normals: THREE.BufferAttribute[] = [];
+  for (const e of expressions) {
+    const d = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) {
+      const v = src.getX(i);
+      d[i * 3] = e.delta[v * 3];
+      d[i * 3 + 1] = e.delta[v * 3 + 1];
+      d[i * 3 + 2] = e.delta[v * 3 + 2];
+    }
+    const moved = neutral.slice();
+    for (let k = 0; k < moved.length; k++) moved[k] += d[k];
+    const nm = normalsOf(moved);
+    for (let k = 0; k < nm.length; k++) nm[k] -= neutralNormals[k];
+    const a = new THREE.BufferAttribute(d, 3);
+    a.name = e.name;
+    positions.push(a);
+    const b = new THREE.BufferAttribute(nm, 3);
+    b.name = e.name;
+    normals.push(b);
+  }
+  geometry.morphAttributes.position = positions;
+  geometry.morphAttributes.normal = normals;
+  geometry.morphTargetsRelative = true;
+  return expressions.length;
+}
 
 /**
  * Write the model as a binary glTF (.glb) that Godot 4 imports as it is:
@@ -68,6 +118,9 @@ export async function exportGlb(model: Model, projectName: string, budgetTriangl
     normalPng = await encodePng(baked.normals, baked.size, baked.size);
   }
 
+  if (model.editing) throw new Error(`You are sculpting the expression "${model.editing}". Tap Done first.`);
+  const morphs = addMorphTargets(geometry, model.expressions);
+
   const materials = groups.map((g) => new THREE.MeshStandardMaterial({
     name: `${name}_${presetName(g.material)}`,
     // White base: the vertex colours (or the baked texture) are the colour.
@@ -97,6 +150,7 @@ export async function exportGlb(model: Model, projectName: string, budgetTriangl
     });
     const skinned = new THREE.SkinnedMesh(geometry, material);
     skinned.name = name;
+    skinned.updateMorphTargets();
     const armature = new THREE.Group();
     armature.name = 'Armature';
     for (let b = 0; b < boneObjects.length; b++) if (skin.parents[b] < 0) armature.add(boneObjects[b]);
@@ -109,6 +163,7 @@ export async function exportGlb(model: Model, projectName: string, budgetTriangl
   } else {
     const object = new THREE.Mesh(geometry, material);
     object.name = name;
+    object.updateMorphTargets();
     scene.add(object);
     if (rig) notes.push('The bones are not in the file yet: run auto-skin first.');
   }
@@ -123,6 +178,12 @@ export async function exportGlb(model: Model, projectName: string, budgetTriangl
     notes.push(
       `The paint is baked into a ${options.bake}×${options.bake} texture inside the file, ` +
       'with a normal map that keeps the sculpt\'s fine detail (creases, wrinkles, strands).',
+    );
+  }
+  if (morphs) {
+    notes.push(
+      `${morphs} expression${morphs === 1 ? '' : 's'} (${model.expressions.map((e) => e.name).join(', ')}) ` +
+      'travel as blend shapes: in Godot, set them on the mesh (Blend Shapes in the Inspector) or animate them.',
     );
   }
   const file: GlbFile = { fileName: `${name}${options.suffix ?? ''}.glb`, data, triangles, sculptTriangles: mesh.triangleCount, bones, notes };
@@ -267,6 +328,8 @@ async function simplify(mesh: SculptMesh, budget: number, rig: Rig | null): Prom
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   geometry.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  // Which sculpt point each game point came from (for the expressions); removed before writing the file.
+  geometry.setAttribute(SOURCE, new THREE.Float32BufferAttribute(Float32Array.from(remap.keys()), 1));
   if (skin) {
     geometry.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(joints, 4));
     geometry.setAttribute('skinWeight', new THREE.Float32BufferAttribute(weights, 4));

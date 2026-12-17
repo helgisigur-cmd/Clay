@@ -1,6 +1,7 @@
 import type * as THREE from 'three';
 import { areaTriangles, isArea, regionWeights, spotWeights, type Area } from './area';
 import { buildBaseMesh } from './mesh/baseMeshes';
+import { isExpressionName, isExpressionStart, starterDelta, subdivideDelta, type Expression } from './expressions';
 import { Stroke, isTool, type PathPoint, type StrokeOptions } from './mesh/brushes';
 import {
   PRESETS, PRESET_NAMES, PaintStroke, applyWear, cleanRecipe, fillPart, isHexColor, isPresetName, isWearEffect, paintAll, paintMask, partMask,
@@ -32,6 +33,10 @@ export interface Model {
   rig: Rig | null;
   /** Named regions (keys are lower case with underscores). */
   regions: ReadonlyMap<string, Mask>;
+  /** Expressions (blend shapes), in the order they were made. */
+  expressions: readonly Expression[];
+  /** The expression being sculpted right now (the mesh shows it), or null for the neutral face. */
+  editing: string | null;
 }
 
 /** How to take a step back: a list of moved vertices, or the whole previous model. */
@@ -48,9 +53,15 @@ interface ModelState {
   mesh: SculptMesh | null;
   rig: Rig | null;
   regions: Map<string, Mask>;
+  expressions: Expression[];
+  /** While an expression is sculpted: its name, the neutral positions and the Reset-area shape to put back. */
+  editing: { name: string; neutral: Float32Array; base: Float32Array } | null;
 }
 
-const EMPTY: ModelState = { shape: null, size: null, detail: 'low', mesh: null, rig: null, regions: new Map() };
+const EMPTY: ModelState = { shape: null, size: null, detail: 'low', mesh: null, rig: null, regions: new Map(), expressions: [], editing: null };
+
+/** Steps that may happen while an expression is being sculpted. */
+const WHILE_EDITING = new Set(['new', 'sculpt', 'sculpt.region', 'paint.brush', 'paint.soften', 'paint.fill', 'paint.all', 'paint.wear', 'paint.region', 'paint.swap', 'expression.done']);
 
 export class StepError extends Error {}
 
@@ -63,7 +74,7 @@ export class Engine {
 
   get model(): Model {
     const s = this.state;
-    return { ...s, geometry: s.mesh?.geometry ?? null, triangles: s.mesh?.triangleCount ?? 0 };
+    return { ...s, editing: s.editing?.name ?? null, geometry: s.mesh?.geometry ?? null, triangles: s.mesh?.triangleCount ?? 0 };
   }
 
   get mesh(): SculptMesh | null {
@@ -72,6 +83,10 @@ export class Engine {
 
   /** Apply a step. Throws StepError (and changes nothing) if the step is not valid here. */
   apply(step: Step): UndoRecord {
+    const editing = this.state.editing;
+    if (editing && !WHILE_EDITING.has(step.cmd) && !step.cmd.startsWith('region.')) {
+      throw new StepError(`You are sculpting the expression "${editing.name}". Tap Done (expression.done()) first.`);
+    }
     switch (step.cmd) {
       case 'new': {
         const shape = step.args.shape;
@@ -82,7 +97,7 @@ export class Engine {
         // New shapes start painted with their material (built-in recipe, so replays match).
         const material = SHAPES[shape].material;
         paintAll(mesh, { preset: material, recipe: PRESETS[material] });
-        this.state = { shape, size, detail: 'low', mesh, rig: null, regions: new Map() };
+        this.state = { shape, size, detail: 'low', mesh, rig: null, regions: new Map(), expressions: [], editing: null };
         return { kind: 'model', model: before, bytes: before.mesh?.byteSize ?? 0 };
       }
       case 'detail': {
@@ -99,9 +114,11 @@ export class Engine {
         let weights = rig?.weights ?? null;
         const B = rig?.names.length ?? 0;
         const regions = new Map(before.regions);
+        let expressions = before.expressions;
         const carry = (oldV: number, parents: Uint32Array) => {
           if (weights) weights = subdivideWeights(weights, B, oldV, parents);
           for (const [k, m] of regions) regions.set(k, subdivideMask(m, oldV, parents));
+          expressions = expressions.map((e) => ({ name: e.name, delta: subdivideDelta(e.delta, oldV, parents) }));
         };
         let raw = mesh.subdivide();
         carry(mesh.vertexCount, raw.parents!);
@@ -112,7 +129,7 @@ export class Engine {
           m.dispose();
         }
         // Skin weights follow the new points (each the average of the two it sits between).
-        this.state = { ...before, detail: level, mesh: new SculptMesh(raw), rig: rig ? { ...rig, weights } : null, regions };
+        this.state = { ...before, detail: level, mesh: new SculptMesh(raw), rig: rig ? { ...rig, weights } : null, regions, expressions };
         return { kind: 'model', model: before, bytes: before.mesh?.byteSize ?? 0 };
       }
       case 'move': {
@@ -148,8 +165,8 @@ export class Engine {
         if (!marked.some((m) => m)) throw new StepError('detail.local: the area has no part of the model in it.');
         const before = this.state;
         const raw = mesh.refine(marked);
-        const { rig, regions } = this.carryToFiner(mesh.vertexCount, raw.parents!);
-        this.state = { ...before, mesh: new SculptMesh(raw), rig, regions };
+        const { rig, regions, expressions } = this.carryToFiner(mesh.vertexCount, raw.parents!);
+        this.state = { ...before, mesh: new SculptMesh(raw), rig, regions, expressions };
         return { kind: 'model', model: before, bytes: before.mesh?.byteSize ?? 0 };
       }
       case 'sculpt': {
@@ -279,6 +296,59 @@ export class Engine {
         for (const point of step.args.path as PathPoint[]) stroke.addPoint(point);
         return weightRecord(stroke.end());
       }
+      case 'expression.new': {
+        const mesh = this.requireMesh('expression');
+        const name = String(step.args.name ?? '').trim();
+        if (!isExpressionName(name)) throw new StepError('expression: a name is letters, numbers, spaces, - or _ (up to 32).');
+        if (this.state.expressions.some((e) => e.name.toLowerCase() === name.toLowerCase())) throw new StepError(`expression: there is already one called "${name}".`);
+        const start = step.args.start ?? 'blank';
+        if (!isExpressionStart(start)) throw new StepError(`expression: unknown starting point "${String(start)}".`);
+        const delta = starterDelta(mesh, this.state.rig, start);
+        return this.setExpressions([...this.state.expressions, { name, delta }]);
+      }
+      case 'expression.rename': {
+        const i = this.expressionIndex(step.args.name, 'expression.rename');
+        const to = String(step.args.to ?? '').trim();
+        if (!isExpressionName(to)) throw new StepError('expression.rename: a name is letters, numbers, spaces, - or _ (up to 32).');
+        if (this.state.expressions.some((e, j) => j !== i && e.name.toLowerCase() === to.toLowerCase())) throw new StepError(`expression.rename: there is already one called "${to}".`);
+        const list = [...this.state.expressions];
+        list[i] = { name: to, delta: list[i].delta };
+        return this.setExpressions(list);
+      }
+      case 'expression.delete': {
+        const i = this.expressionIndex(step.args.name, 'expression.delete');
+        return this.setExpressions(this.state.expressions.filter((_, j) => j !== i));
+      }
+      case 'expression.edit': {
+        // Show the expression on the mesh, so the ordinary tools sculpt it. Reset area goes back to the neutral face.
+        const mesh = this.requireMesh('expression');
+        const i = this.expressionIndex(step.args.name, 'expression.edit');
+        const before = this.state;
+        const raw = mesh.copyRaw();
+        const neutral = raw.positions.slice();
+        const base = raw.base!;
+        const d = before.expressions[i].delta;
+        for (let k = 0; k < raw.positions.length; k++) raw.positions[k] += d[k];
+        raw.base = neutral.slice();
+        this.state = { ...before, mesh: new SculptMesh(raw), editing: { name: before.expressions[i].name, neutral, base } };
+        return { kind: 'model', model: before, bytes: (before.mesh?.byteSize ?? 0) * 2 };
+      }
+      case 'expression.done': {
+        const editing = this.state.editing;
+        if (!editing) throw new StepError('expression.done: no expression is being sculpted.');
+        const mesh = this.requireMesh('expression');
+        const before = this.state;
+        const raw = mesh.copyRaw();
+        const delta = new Float32Array(raw.positions.length);
+        for (let k = 0; k < delta.length; k++) delta[k] = raw.positions[k] - editing.neutral[k];
+        raw.positions = editing.neutral.slice();
+        raw.base = editing.base.slice();
+        const i = this.expressionIndex(editing.name, 'expression.done');
+        const expressions = [...before.expressions];
+        expressions[i] = { name: editing.name, delta };
+        this.state = { ...before, mesh: new SculptMesh(raw), expressions, editing: null };
+        return { kind: 'model', model: before, bytes: (before.mesh?.byteSize ?? 0) * 2 };
+      }
       default:
         throw new StepError(`This project uses a step Clay does not know yet: "${step.cmd}".`);
     }
@@ -332,12 +402,28 @@ export class Engine {
   }
 
   /** Skin weights and regions for a finer mesh whose new points sit halfway between two old ones. */
-  private carryToFiner(oldV: number, parents: Uint32Array): { rig: Rig | null; regions: Map<string, Mask> } {
+  private carryToFiner(oldV: number, parents: Uint32Array): { rig: Rig | null; regions: Map<string, Mask>; expressions: Expression[] } {
     const rig = this.state.rig;
     const regions = new Map<string, Mask>();
     for (const [k, m] of this.state.regions) regions.set(k, subdivideMask(m, oldV, parents));
     const weights = rig?.weights ? subdivideWeights(rig.weights, rig.names.length, oldV, parents) : null;
-    return { rig: rig ? { ...rig, weights } : null, regions };
+    const expressions = this.state.expressions.map((e) => ({ name: e.name, delta: subdivideDelta(e.delta, oldV, parents) }));
+    return { rig: rig ? { ...rig, weights } : null, regions, expressions };
+  }
+
+  private expressionIndex(name: unknown, cmd: string): number {
+    const i = this.state.expressions.findIndex((e) => e.name.toLowerCase() === String(name).trim().toLowerCase());
+    if (i < 0) {
+      const names = this.state.expressions.map((e) => e.name);
+      throw new StepError(`${cmd}: there is no expression called "${String(name)}".${names.length ? ` Expressions: ${names.join(', ')}.` : ''}`);
+    }
+    return i;
+  }
+
+  private setExpressions(expressions: Expression[]): UndoRecord {
+    const before = this.state;
+    this.state = { ...before, expressions };
+    return { kind: 'model', model: before, bytes: (this.state.mesh?.vertexCount ?? 0) * 12 + 256 };
   }
 
   /** The points of a named region: one you made, a body part from the bones ("left hand"), or "all". */

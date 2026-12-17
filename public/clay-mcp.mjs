@@ -172,6 +172,7 @@ const TOOLS = [
       'command "paint.preset" args {"region": "lid", "preset": "wet_wood"}; command "bones.template" args {"template": "human"}. ' +
       'Small detail (faces, fingers, hair): command "detail.local" args {"area": {"at": [0, 1.6, 0.1], "radius": 0.1}} adds detail in one area, ' +
       'then "sculpt" with tool "crease", "ridge", "puff" or "strands" and the same "area" keeps strokes inside it. ' +
+      'Expressions (blend shapes): "expression.new" {"name": "Smile", "start": "smile"}, then "expression.edit" {"name": "Smile"}, "sculpt" strokes, "expression.done". ' +
       'Every command can be undone (command "undo"). Use clay_help for the full list.',
     inputSchema: {
       type: 'object',

@@ -22,6 +22,7 @@ import { HistoryBar } from './HistoryBar';
 import { BoneToolIcon, PaintToolIcon, ShapeIcon, ToolIcon } from './icons';
 import { GodotTips, Palette, RecipePanel, WearPanel } from './PaintPanels';
 import { ProportionsPanel, anyGuide } from './Proportions';
+import { ExpressionsPanel } from './Expressions';
 import { ScriptPanel } from './ScriptPanel';
 import { VSlider } from './VSlider';
 import {
@@ -53,7 +54,7 @@ const PAINT_TOOL_HINTS: Record<PaintToolId, string> = {
   soften: 'Blurs hard colour edges',
 };
 
-type PanelId = 'script' | 'wear' | 'recipe' | 'godot' | 'template' | 'claude' | 'parts' | 'send' | 'learn' | 'proportions';
+type PanelId = 'script' | 'wear' | 'recipe' | 'godot' | 'template' | 'claude' | 'parts' | 'send' | 'learn' | 'proportions' | 'expressions';
 
 const BRIDGE_KEY = 'clay.bridge';
 
@@ -734,6 +735,21 @@ export function App({ clay }: { clay: Clay }) {
           <RecipePanel clay={clay} preset={brush.paint} act={act} onClose={() => setPanel(null)} />
         )}
         {panel === 'godot' && <GodotTips onClose={() => setPanel(null)} />}
+        {panel === 'expressions' && (
+          <ExpressionsPanel
+            clay={clay}
+            act={act}
+            low={closeup}
+            onSculpt={() => { if (painting || boning) pickWorkspace('sculpt'); }}
+            onClose={() => setPanel(null)}
+          />
+        )}
+        {model.editing && panel !== 'expressions' && (
+          <div class="expr-banner" role="status">
+            <span>Sculpting expression <strong>{model.editing}</strong></span>
+            <button class="primary-btn" data-guide="expression-done" onClick={() => act(() => clay.run('expression.done'), `"${model.editing}" kept.`)}>Done</button>
+          </div>
+        )}
         {panel === 'proportions' && <ProportionsPanel settings={guides} info={guideInfo} low={closeup} onChange={setGuides} onClose={() => setPanel(null)} />}
         {panel === 'claude' && <ClaudePanel status={bridgeStatus} log={bridgeLog} onToggle={toggleBridge} onClose={() => setPanel(null)} />}
         {panel === 'send' && model.mesh && (
@@ -864,6 +880,7 @@ export function App({ clay }: { clay: Clay }) {
             >
               Proportions…
             </button>
+            <ExpressionsButton on={panel === 'expressions' || !!model.editing} disabled={!model.mesh} onClick={() => { setSheet(null); togglePanel('expressions'); }} />
           </>
         ) : painting ? (
           <>
@@ -1025,6 +1042,7 @@ export function App({ clay }: { clay: Clay }) {
         >
           Proportions…
         </button>
+        <ExpressionsButton on={panel === 'expressions' || !!model.editing} disabled={!model.mesh} onClick={() => { setSheet(null); togglePanel('expressions'); }} />
         <button class="side" onClick={() => viewport.current?.frameModel()} title="Centre the view on the model">
           Centre
         </button>
@@ -1139,4 +1157,12 @@ function BonesSidebar({ clay, brush, setBrush, act, panel, togglePanel, onCentre
 function boneLabel(name: string): string {
   const words = name.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase();
   return words[0].toUpperCase() + words.slice(1);
+}
+
+function ExpressionsButton({ on, disabled, onClick }: { on: boolean; disabled: boolean; onClick(): void }) {
+  return (
+    <button class={`side ${on ? 'on' : ''}`} data-guide="expressions" disabled={disabled} onClick={onClick} title="Smile, open mouth, raised brows: shapes the game can mix in (blend shapes)">
+      Expressions…
+    </button>
+  );
 }

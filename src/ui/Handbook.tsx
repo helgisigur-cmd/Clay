@@ -1,6 +1,6 @@
 import type { ComponentChildren } from 'preact';
 import {
-  BlockingPic, BodyHeadsPic, ClothLayerPic, ClothTensionPic, FOLD_TEXT, FaceFrontPic, FaceSidePic, FoldPic, HairStagesPic, HandStagesPic, type FoldKind,
+  BlockingPic, BodyHeadsPic, ClothLayerPic, ClothTensionPic, FOLD_TEXT, FaceFrontPic, FaceSidePic, FoldPic, HairStagesPic, HandStagesPic, ExpressionPic, type FoldKind,
 } from './Pictures';
 
 function Section({ title, children }: { title: string; children: ComponentChildren }) {
@@ -119,7 +119,20 @@ export function Handbook() {
         <p class="small">Lesson: <em>Hands and fingers</em>.</p>
       </Section>
 
-      <Section title="7. Which tool for what">
+      <Section title="7. Expressions">
+        <ExpressionPic />
+        <ul class="rules">
+          <li><strong>Finish the neutral face first.</strong> Each expression is stored as how far points move from it; a big change to the face later means making the expressions again.</li>
+          <li><strong>Only a few parts of a face move:</strong> brows, eyelids, cheeks, and the mouth with the jaw. The nose, ears and the top of the head stay still.</li>
+          <li><strong>The jaw turns on a hinge</strong> just in front of the ears: the chin goes down <em>and back</em>, not straight down.</li>
+          <li><strong>A smile lives in the cheeks:</strong> the mouth corners go up and back, the cheeks push up, the lower eyelids narrow.</li>
+          <li><strong>Talking needs few shapes:</strong> Mouth open (A), Ee, Oo, and closed lips (the neutral face) for M, B and P.</li>
+          <li><strong>Keep them separate:</strong> a smile and raised brows as two expressions mix into surprise-and-joy in the game.</li>
+        </ul>
+        <p class="small">Tool: <em>Expressions…</em> (Sculpt and Close-up). Lesson: <em>Expressions: a face that talks</em>.</p>
+      </Section>
+
+      <Section title="8. Which tool for what">
         <ul class="rules">
           <li><strong>Add clay / Carve:</strong> build up or dig in. Hold the invert button to switch while stroking.</li>
           <li><strong>Smooth:</strong> blends and softens. Use it after every few strokes.</li>
@@ -133,7 +146,7 @@ export function Handbook() {
         </ul>
       </Section>
 
-      <Section title="8. Ready for the game">
+      <Section title="9. Ready for the game">
         <ul class="rules">
           <li><strong>Watch the dot</strong> at the top left: green means the model fits its triangle budget.</li>
           <li><strong>More detail here</strong> only where you need it: the face and hands, not the back.</li>

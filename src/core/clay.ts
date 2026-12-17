@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { areaBox, areaEdgeLength, areaTriangles, type Area } from './area';
 import { exportGlb } from './exportGlb';
+import { EXPRESSION_STARTS, EXPRESSION_START_IDS, isExpressionStart, type Expression } from './expressions';
 import { gameReady, groundOffset, type ReadyIssue, type ReadyLevel, type ReadyReport } from './gameReady';
 import { TOOLS, isTool, quantize, type PathPoint, type Stroke, type Tool } from './mesh/brushes';
 import {
@@ -73,6 +74,8 @@ export class Clay {
     | null = null;
   /** Pose test: how the bones are bent right now. Never saved; any change to the bones resets it. */
   private _pose: Pose = new Map();
+  private _mix = new Map<string, number>();
+  private mixList: readonly Expression[] | null = null;
   private poseRig: Rig | null = null;
 
   constructor(project: ClayProject = newProject(), options: ClayOptions = {}) {
@@ -133,6 +136,7 @@ export class Clay {
    */
   beginStroke(tool: Tool, radius: number, strength: number, area: Area | null = null): void {
     if (this.live) this.cancelStroke();
+    this.endPreview();
     const weights = area ? this.areaWeights(area) : null;
     const stroke = this.engine.beginStroke({ tool, radius, strength, symmetry: this._project.settings.symmetry, snap: false, area: weights });
     this.live = { kind: 'sculpt', stroke, area };
@@ -166,6 +170,7 @@ export class Clay {
    */
   beginPaintStroke(tool: PaintTool, radius: number, strength: number, hardness: number, paint: string | null): void {
     if (this.live) this.cancelStroke();
+    this.endPreview();
     const target = tool === 'brush' ? this.paintTarget('paint', paint) : null;
     const stroke = this.engine.beginPaintStroke({
       tool, radius, strength, hardness, symmetry: this._project.settings.symmetry, snap: false, target,
@@ -195,11 +200,44 @@ export class Clay {
     for (const l of this.listeners) l('pose');
   }
 
-  /** Where every point of the model is in the current pose, or null at rest. */
-  posedPositions(): Float32Array | null {
-    const { mesh, rig } = this.engine.model;
-    if (!mesh || !rig?.weights || this.pose.size === 0) return null;
-    return skinPositions(mesh, rig, this.pose);
+  /** The expression preview: how much of each expression is shown (0..1). It is only a view; the model does not change. */
+  get expressionMix(): ReadonlyMap<string, number> {
+    const list = this.engine.model.expressions;
+    if (this.mixList !== list) {
+      const keep = new Map<string, number>();
+      for (const e of list) if (this._mix.has(e.name)) keep.set(e.name, this._mix.get(e.name)!);
+      this._mix = keep;
+      this.mixList = list;
+    }
+    return this._mix;
+  }
+
+  setExpressionMix(mix: ReadonlyMap<string, number>): void {
+    this.expressionMix;
+    this._mix = new Map([...mix].filter(([, w]) => w !== 0));
+    for (const l of this.listeners) l('pose');
+  }
+
+  /** Sculpting and painting work on the neutral face, so the expression preview stops when a stroke starts. */
+  private endPreview(): void {
+    if (this.expressionMix.size) this.setExpressionMix(new Map());
+  }
+
+  /** Where every point of the model is with the expression preview and the pose test, or null when neither shows. */
+  posedPositions(withPose = true): Float32Array | null {
+    const { mesh, rig, expressions, editing } = this.engine.model;
+    if (!mesh) return null;
+    let p: Float32Array | undefined;
+    const mix = editing ? new Map<string, number>() : this.expressionMix;
+    for (const e of expressions) {
+      const w = mix.get(e.name);
+      if (!w) continue;
+      p ??= mesh.positions.slice();
+      const d = e.delta;
+      for (let k = 0; k < p.length; k++) p[k] += w * d[k];
+    }
+    if (withPose && rig?.weights && this.pose.size > 0) return skinPositions(mesh, rig, this.pose, p);
+    return p ?? null;
   }
 
   strokePoint(point: PathPoint): void {
@@ -1116,6 +1154,107 @@ const list: CommandDef[] = [
     },
   },
   {
+    name: 'expression.new',
+    summary:
+      'Make a new expression (blend shape) for the face, from a starting point: ' +
+      `${EXPRESSION_START_IDS.join(', ')}. The starting points use the face's proportions; blank starts with no change. ` +
+      'Then expression.edit to sculpt it.',
+    usage: 'expression.new("Smile", start="smile")',
+    params: ['name', 'start'],
+    run(clay, args) {
+      const cmd = 'expression.new';
+      unknownKeys(cmd, args, ['name', 'start']);
+      requireModel(clay, cmd);
+      const name = requiredString(cmd, args, 'name').trim();
+      const start = args.start ?? 'blank';
+      if (!isExpressionStart(start)) throw new CommandError(`${cmd}: "start" must be one of ${EXPRESSION_START_IDS.join(', ')}.`);
+      clay.pushStep({ cmd, args: { name, start } });
+      return expressionSummary(clay);
+    },
+  },
+  {
+    name: 'expression.edit',
+    summary:
+      'Show an expression on the model so the sculpt tools shape it (Reset area goes back to the neutral face). ' +
+      'Finish with expression.done(). Bones, detail and export wait until then.',
+    usage: 'expression.edit("Smile")',
+    params: ['name'],
+    run(clay, args) {
+      const cmd = 'expression.edit';
+      unknownKeys(cmd, args, ['name']);
+      requireModel(clay, cmd);
+      clay.pushStep({ cmd, args: { name: requiredString(cmd, args, 'name').trim() } });
+      return expressionSummary(clay);
+    },
+  },
+  {
+    name: 'expression.done',
+    summary: 'Keep what you sculpted as the expression and go back to the neutral face.',
+    usage: 'expression.done()',
+    params: [],
+    run(clay, args) {
+      unknownKeys('expression.done', args, []);
+      clay.pushStep({ cmd: 'expression.done', args: {} });
+      return expressionSummary(clay);
+    },
+  },
+  {
+    name: 'expression.rename',
+    summary: 'Rename an expression. The name is what the game sees (Godot: blend shape name).',
+    usage: 'expression.rename("Smile", to="Happy")',
+    params: ['name', 'to'],
+    run(clay, args) {
+      const cmd = 'expression.rename';
+      unknownKeys(cmd, args, ['name', 'to']);
+      clay.pushStep({ cmd, args: { name: requiredString(cmd, args, 'name').trim(), to: requiredString(cmd, args, 'to').trim() } });
+      return expressionSummary(clay);
+    },
+  },
+  {
+    name: 'expression.delete',
+    summary: 'Delete an expression.',
+    usage: 'expression.delete("Smile")',
+    params: ['name'],
+    run(clay, args) {
+      const cmd = 'expression.delete';
+      unknownKeys(cmd, args, ['name']);
+      clay.pushStep({ cmd, args: { name: requiredString(cmd, args, 'name').trim() } });
+      return expressionSummary(clay);
+    },
+  },
+  {
+    name: 'expression.list',
+    summary: 'List the expressions, which one is being sculpted, and the starting points.',
+    usage: 'expression.list()',
+    params: [],
+    run(clay, args) {
+      unknownKeys('expression.list', args, []);
+      return { ...expressionSummary(clay), starts: EXPRESSION_START_IDS.map((id) => ({ id, name: EXPRESSION_STARTS[id].name, hint: EXPRESSION_STARTS[id].hint })) };
+    },
+  },
+  {
+    name: 'expression.preview',
+    summary: 'Show a mix of expressions (0..1 each) without changing the model; {} shows the neutral face.',
+    usage: 'expression.preview({"Smile": 0.5, "Mouth open": 1})',
+    params: ['mix'],
+    run(clay, args) {
+      const cmd = 'expression.preview';
+      unknownKeys(cmd, args, ['mix']);
+      const mix = args.mix ?? {};
+      if (!isRecord(mix)) throw new CommandError(`${cmd}: "mix" must be {name: amount}.`);
+      const names = clay.model.expressions.map((e) => e.name);
+      const out = new Map<string, number>();
+      for (const [k, v] of Object.entries(mix)) {
+        const name = names.find((n) => n.toLowerCase() === k.toLowerCase());
+        if (!name) throw new CommandError(`${cmd}: there is no expression called "${k}".`);
+        if (typeof v !== 'number' || !Number.isFinite(v) || v < -1 || v > 1) throw new CommandError(`${cmd}: amounts are numbers from -1 to 1.`);
+        out.set(name, v);
+      }
+      clay.setExpressionMix(out);
+      return { mix: Object.fromEntries(clay.expressionMix) };
+    },
+  },
+  {
     name: 'region.list',
     summary: 'List the named regions (share of the model, box, materials), and the body parts a skinned model offers.',
     usage: 'region.list()',
@@ -1349,6 +1488,7 @@ const list: CommandDef[] = [
     run(clay, args) {
       unknownKeys('export', args, ['budget', 'bake', 'lods']);
       if (!clay.model.geometry) throw new CommandError('export: there is no model yet. Start from a shape first.');
+      if (clay.model.editing) throw new CommandError(`export: you are sculpting the expression "${clay.model.editing}". Tap Done (expression.done()) first.`);
       const budget = args.budget ?? clay.project.settings.budget;
       if (typeof budget !== 'string' || !(budget in BUDGET_TRIANGLES)) throw new CommandError('export: "budget" must be prop, character or hero.');
       const bake = args.bake === undefined || args.bake === false || args.bake === 0 ? undefined : args.bake === true ? 1024 : args.bake;
@@ -1448,6 +1588,9 @@ export interface Description {
   parts: { name: string; share: number; min: number[]; max: number[]; materials: PresetName[] }[];
   /** The skeleton: template, number of bones and whether the skin is set up. */
   bones: { template: string; count: number; skin: 'none' | 'ready' | 'stale' } | null;
+  /** Expression (blend shape) names, and the one being sculpted right now. */
+  expressions: string[];
+  editing_expression: string | null;
   steps: number;
   text: string;
 }
@@ -1493,11 +1636,14 @@ export function describe(clay: Clay): Description {
     ? ` Bones: ${TEMPLATE_LABELS[bones.template as keyof typeof TEMPLATE_LABELS].toLowerCase()} template, ${bones.count} bones, ` +
       (bones.skin === 'none' ? 'not skinned yet.' : bones.skin === 'stale' ? 'joints moved since auto-skin.' : 'skinned.')
     : '';
+  const exprText = model.expressions.length
+    ? ` Expressions: ${model.expressions.map((e) => e.name).join(', ')}.${model.editing ? ` Sculpting "${model.editing}" now (expression.done() to finish).` : ''}`
+    : '';
   const text = model.shape && size && box
     ? `"${project.name}": started from ${/^[aeiou]/.test(model.shape) ? "an" : "a"} ${model.shape}; now ${size.map((n) => n.toFixed(2)).join(' × ')} m (w × h × d), ` +
       `x ${round(box.min.x)}..${round(box.max.x)}, y ${round(box.min.y)}..${round(box.max.y)}, z ${round(box.min.z)}..${round(box.max.z)}. ` +
       `${model.triangles.toLocaleString('en')} triangles at ${model.detail} detail; exports at ${game.toLocaleString('en')} ` +
-      `for a ${project.settings.budget} budget.${readyText(ready)}${painted}${partText}${boneText} Symmetry ${project.settings.symmetry ? 'on' : 'off'}. ${project.steps.length} steps.`
+      `for a ${project.settings.budget} budget.${readyText(ready)}${painted}${partText}${boneText}${exprText} Symmetry ${project.settings.symmetry ? 'on' : 'off'}. ${project.steps.length} steps.`
     : `"${project.name}": empty. Start from a shape.`;
   return {
     name: project.name,
@@ -1515,9 +1661,15 @@ export function describe(clay: Clay): Description {
     materials,
     parts,
     bones,
+    expressions: model.expressions.map((e) => e.name),
+    editing_expression: model.editing,
     steps: project.steps.length,
     text,
   };
+}
+
+function expressionSummary(clay: Clay): { expressions: string[]; editing: string | null } {
+  return { expressions: clay.model.expressions.map((e: Expression) => e.name), editing: clay.model.editing };
 }
 
 function readyText(r: ReadyReport): string {
@@ -1574,6 +1726,16 @@ export function stepLabel(step: Step): string {
       return 'Auto-skin';
     case 'bones.paint':
       return `${step.args.mode === 'remove' ? 'Less' : 'More'} ${String(step.args.bone)}`;
+    case 'expression.new':
+      return `New expression: ${String(step.args.name)}`;
+    case 'expression.edit':
+      return `Sculpt expression: ${String(step.args.name)}`;
+    case 'expression.done':
+      return 'Expression done';
+    case 'expression.rename':
+      return `Rename expression: ${String(step.args.to)}`;
+    case 'expression.delete':
+      return `Delete expression: ${String(step.args.name)}`;
     default:
       return step.cmd;
   }

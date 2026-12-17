@@ -374,3 +374,27 @@ export function HandStagesPic() {
     </Pic>
   );
 }
+
+/** One face, three expressions: neutral, smile, mouth open. */
+export function ExpressionPic() {
+  const faces: { brow: string; mouth: string; cheek?: boolean; open?: boolean }[] = [
+    { brow: 'M18,40 Q26,36 32,39 M38,39 Q44,36 52,40', mouth: 'M26,78 Q35,80 44,78' },
+    { brow: 'M18,39 Q26,35 32,38 M38,38 Q44,35 52,39', mouth: 'M23,74 Q35,86 47,74', cheek: true },
+    { brow: 'M18,35 Q26,30 32,34 M38,34 Q44,30 52,35', mouth: 'M27,76 Q35,72 43,76 Q44,90 35,92 Q26,90 27,76 Z', open: true },
+  ];
+  return (
+    <Pic label="One face, three expressions: neutral, a smile with lifted cheeks, and the mouth open with raised brows" w={210} h={120} caption="Neutral → Smile → Mouth open">
+      {faces.map((f, i) => (
+        <g key={i} transform={g3(i)} fill="none" stroke={FORM} stroke-width="1.8" stroke-linecap="round">
+          <path d={f.open ? 'M35,10 Q60,10 60,50 Q60,98 35,104 Q10,98 10,50 Q10,10 35,10 Z' : 'M35,10 Q60,10 60,50 Q60,92 35,98 Q10,92 10,50 Q10,10 35,10 Z'} />
+          <path d={f.brow} stroke={i ? BLUE : FORM} />
+          <ellipse cx="25" cy="48" rx="5" ry={f.cheek ? 2.2 : 3} />
+          <ellipse cx="45" cy="48" rx="5" ry={f.cheek ? 2.2 : 3} />
+          <path d="M35,50 L32,64 L38,64" />
+          <path d={f.mouth} stroke={i ? BLUE : FORM} />
+          {f.cheek && <path d="M16,62 Q20,58 24,62 M46,62 Q50,58 54,62" stroke={GUIDE} stroke-width="1.4" />}
+        </g>
+      ))}
+    </Pic>
+  );
+}

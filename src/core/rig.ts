@@ -481,11 +481,11 @@ export function skinMatrices(rig: Rig, pose: Pose): THREE.Matrix4[] {
 }
 
 /** Where every vertex goes under a pose (the same maths the game uses). */
-export function skinPositions(mesh: SculptMesh, rig: Rig, pose: Pose): Float32Array {
+export function skinPositions(mesh: SculptMesh, rig: Rig, pose: Pose, positions?: Float32Array): Float32Array {
   const V = mesh.vertexCount, B = rig.names.length, W = rig.weights!;
   const mats = skinMatrices(rig, pose).map((m) => m.elements);
   const out = new Float32Array(V * 3);
-  const p = mesh.positions;
+  const p = positions ?? mesh.positions;
   for (let v = 0; v < V; v++) {
     const x = p[v * 3], y = p[v * 3 + 1], z = p[v * 3 + 2];
     let ox = 0, oy = 0, oz = 0;

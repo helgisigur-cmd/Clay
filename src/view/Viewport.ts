@@ -539,7 +539,8 @@ export class Viewport {
     const bonesMode = this._brush.mode === 'bones';
     this.bones.setSource(geometry);
     const fixup = bonesMode && this._brush.boneTool === 'fixup';
-    const posed = bonesMode && !fixup ? this.clay.posedPositions() : null;
+    // Bones: the pose test (and any expression preview). Elsewhere: the expression preview only.
+    const posed = fixup ? null : this.clay.posedPositions(bonesMode);
     this.bones.showPose(posed);
     this.bones.showHeat(rig, this._brush.bone, fixup);
     this.mesh.visible = !!geometry && !this.bones.posed.visible && !this.bones.heat.visible;

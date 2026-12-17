@@ -680,3 +680,32 @@ button.on { border-color: var(--accent); color: var(--accent); }
   .viewport.closeup .guide-pic { display: none; }
   .guide-pic .pic svg { height: 90px; }
 }
+
+/* ---- expressions ---- */
+.expressions-panel.low { top: 200px; max-height: calc(100% - 212px); }
+.expr-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.expr-row { display: grid; grid-template-columns: 1fr; gap: 6px; padding: 10px; border-radius: 12px; background: var(--bg); }
+.expr-row strong { font-size: 14px; }
+.expr-rename { font: inherit; font-size: 14px; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--accent); background: var(--panel); color: var(--text); }
+.expr-actions { display: flex; gap: 6px; }
+.expr-actions button { flex: 1; min-height: 40px; }
+.expr-neutral { min-height: 40px; }
+.expr-h { margin: 4px 0 0; font-size: 14px; }
+.expr-starts { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 6px; }
+.expr-starts button { min-height: 44px; }
+.expr-editing { display: flex; flex-direction: column; gap: 10px; }
+.expr-editing .primary-btn { min-height: 48px; }
+.expr-banner {
+  position: absolute; left: 50%; bottom: 112px; transform: translateX(-50%); z-index: 5;
+  display: flex; align-items: center; gap: 12px; padding: 8px 8px 8px 14px; border-radius: 14px;
+  background: var(--panel); border: 1px solid var(--accent); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4); font-size: 14px; white-space: nowrap;
+}
+.expr-banner .primary-btn { min-height: 40px; padding: 0 18px; }
+@media (max-width: 700px) {
+  .expressions-panel, .expressions-panel.low { top: auto; height: auto; max-height: 50%; }
+}
+@media (max-height: 500px) {
+  /* Sideways phone: keep the banner off the model, at the top. */
+  .expr-banner { top: 6px; bottom: auto; padding: 4px 4px 4px 12px; font-size: 13px; }
+  .expr-banner .primary-btn { min-height: 34px; }
+}

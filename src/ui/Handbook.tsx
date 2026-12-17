@@ -69,7 +69,7 @@ export function Handbook() {
           <li><strong>The torso is two boxes:</strong> the ribcage and the pelvis, joined by the soft waist. Find them first; chest, shoulder blades and the groove of the spine sit on them.</li>
           <li><strong>A foot</strong> is about as long as the forearm (a sixth of the body). The heel is a quarter of it, behind the ankle; the arch lifts on the inside, the big toe is on the inside too, and the inner ankle bone sits higher than the outer one.</li>
         </ul>
-        <p class="small"><strong>In Clay:</strong> Proportions… → Body in heads draws a line at each head height and tells you how many heads tall your figure is. Body parts… puts on a ready-made torso (broad or curvy) and feet (bare or boots) in these proportions.</p>
+        <p class="small"><strong>In Clay:</strong> Proportions… → Body in heads draws a line at each head height and tells you how many heads tall your figure is. Body parts… puts on a ready-made torso (broad or curvy) and feet (bare or boots) in these proportions. Then <em>Melt joins</em> makes them one surface, as a sculptor smooths a join with a wet thumb.</p>
       </Section>
 
       <Section title="4. Clothes">

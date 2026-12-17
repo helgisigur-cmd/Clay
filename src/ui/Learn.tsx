@@ -856,6 +856,11 @@ export const GUIDES: Guide[] = [
         done: (c) => c.newSteps.some((st) => st.cmd === 'part.add' && st.args.part === 'foot'),
       },
       {
+        text: 'Look at the neck, wrists and hips: you can see where the parts meet. Tap Melt joins: the lines melt away and the character is one piece of clay.',
+        show: ['part-fuse'],
+        done: (c) => c.newSteps.some((st) => st.cmd === 'part.fuse'),
+      },
+      {
         text: 'Tap Head on the map, then Work on it. Close-up opens on the head alone: the tools only reach the head.',
         show: ['map-head', 'part-work-on'],
         done: (c) => c.brush.mode === 'closeup' && !!c.focus && 'region' in c.focus && c.focus.region === 'head',

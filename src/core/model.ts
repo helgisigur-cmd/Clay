@@ -1,6 +1,7 @@
 import type * as THREE from 'three';
 import { areaTriangles, isArea, regionWeights, spotWeights, type Area } from './area';
 import { buildBaseMesh } from './mesh/baseMeshes';
+import { FuseError, carryThroughFuse, fuseMesh } from './fuse';
 import {
   PartError, appendPart, buildFoot, buildHand, buildHead, buildTorso, carryThroughCut, cutAway, footSlot, handSlot, headSlot, isFootStyle, isHandSide,
   isHandStyle, isHeadStyle, isPartKind, isTorsoStyle, mirrorSlot, torsoSlot, PART_REGIONS, TORSO_SHARE, type HandSlot, type HeadSlot, type TorsoSlot,
@@ -301,6 +302,8 @@ export class Engine {
         for (const point of step.args.path as PathPoint[]) stroke.addPoint(point);
         return weightRecord(stroke.end());
       }
+      case 'part.fuse':
+        return this.fuseParts();
       case 'part.add':
         return this.addPart(step.args);
       case 'expression.new': {
@@ -419,6 +422,29 @@ export class Engine {
   }
 
   /** Put a ready-made head or hands on the figure, where its own were. */
+  private fuseParts(): UndoRecord {
+    const mesh = this.requireMesh('part.fuse');
+    const before = this.state;
+    const box = mesh.bounds();
+    const k = (box.max.y - box.min.y) / 1.75;
+    const old = mesh.copyRaw();
+    let fused;
+    try {
+      fused = fuseMesh(old, { cell: 0.004 * k, width: 0.024 * k });
+    } catch (err) {
+      if (err instanceof FuseError) throw new StepError(err.message);
+      throw err;
+    }
+    const regions = new Map<string, Uint8Array>();
+    for (const [name, m] of before.regions) regions.set(name, carryThroughFuse(m, 1, old.index, fused.map));
+    const expressions = before.expressions.map((e) => ({ name: e.name, delta: carryThroughFuse(e.delta, 3, old.index, fused.map) }));
+    const next = new SculptMesh(fused.raw);
+    let rig = before.rig;
+    if (rig?.weights) rig = { ...rig, weights: autoSkin(next, rig) };
+    this.state = { ...before, mesh: next, rig, regions, expressions };
+    return { kind: 'model', model: before, bytes: (before.mesh?.byteSize ?? 0) + next.byteSize };
+  }
+
   private addPart(args: Record<string, unknown>): UndoRecord {
     const mesh = this.requireMesh('part');
     const before = this.state;
@@ -434,7 +460,7 @@ export class Engine {
         const style = args.style ?? 'realistic';
         if (!isHeadStyle(style)) throw new StepError('part: a head\'s "style" is realistic or cartoon.');
         const slot = headSlot(mesh, before.rig);
-        jobs.push({ slot, build: (raw, at) => buildHead(raw, at as HeadSlot, style), region: PART_REGIONS.head });
+        jobs.push({ slot, build: (raw, at) => buildHead(raw, at as HeadSlot, style, before.regions.get(PART_REGIONS.torso)), region: PART_REGIONS.head });
       } else if (kind === 'torso') {
         const style = args.style ?? 'masculine';
         if (!isTorsoStyle(style)) throw new StepError('part: a torso\'s "style" is masculine or feminine.');

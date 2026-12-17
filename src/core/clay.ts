@@ -1281,6 +1281,22 @@ const list: CommandDef[] = [
     },
   },
   {
+    name: 'part.fuse',
+    summary:
+      'Melt the joins: where parts go into each other (a head on a neck, a hand on an arm), the surfaces are joined into one ' +
+      'and smoothed at the join, so no line is left. Everything away from the joins stays as it was; paint, regions and ' +
+      'expressions are kept. Afterwards a part can still be put on again (it is cut out as before).',
+    usage: 'part.fuse()',
+    params: [],
+    run(clay, args) {
+      const cmd = 'part.fuse';
+      unknownKeys(cmd, args, []);
+      requireModel(clay, cmd);
+      clay.pushStep({ cmd, args: {} });
+      return { ...partSummary(clay), fused: true };
+    },
+  },
+  {
     name: 'part.list',
     summary: 'Which ready-made parts the figure has, and the parts and styles there are.',
     usage: 'part.list()',
@@ -1777,6 +1793,8 @@ export function stepLabel(step: Step): string {
       return 'Auto-skin';
     case 'bones.paint':
       return `${step.args.mode === 'remove' ? 'Less' : 'More'} ${String(step.args.bone)}`;
+    case 'part.fuse':
+      return 'Melt joins';
     case 'part.add': {
       const a = step.args;
       if (a.part === 'head') return `Put on ${a.style === 'cartoon' ? 'cartoon' : 'realistic'} head`;

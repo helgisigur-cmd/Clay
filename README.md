@@ -102,7 +102,11 @@ navel and a groove down the back. Hands and feet go on both sides mirrored
 exactly. The old part is cut off at the neck, wrist or ankle (a torso at five
 places: the neck where it is narrowest, both shoulders and both hips) and the
 hole closed; the new part reaches into the body (the join shows as a line: hide
-it under a collar, cuffs, a belt or boots). Parts are sized from the figure and
+it under a collar, cuffs, a belt or boots, or melt it). **Melt joins** (at
+the bottom of the panel) makes the parts one surface: the hidden insides go and
+each join is filled with a smooth band of new clay, keeping paint, parts and
+expressions (about 4 seconds for a whole figure; Undo brings the separate parts
+back, and parts can still be put on after). Parts are sized from the figure and
 placed at the joints when it has bones (the skin is set up again); a torso needs
 the arms held out (T-pose). Each part becomes a region (`head`, `torso`,
 `left_hand`, `left_foot` …), and **Work on it** opens it alone in Close-up. A new
@@ -308,7 +312,7 @@ detail there only. Paint commands: `paint.brush`,
 start="smile")`, `expression.edit`, `expression.done`, `expression.rename`,
 `expression.delete`, `expression.list`, `expression.preview(mix={"Smile": 0.5})`.
 Body parts: `part.add("head", style="realistic")`, `part.add("hand", style="relaxed",
-side="both")`, `part.add("foot", style="boot")`, `part.add("torso", style="feminine")`, `part.list`. `screenshot(view="front", region="head")` pictures one part close up.
+side="both")`, `part.add("foot", style="boot")`, `part.add("torso", style="feminine")`, `part.list`, `part.fuse` (melt the joins into one surface). `screenshot(view="front", region="head")` pictures one part close up.
 Words: `make`, `paint.mood`.
 Checking: `check()` is the game-ready meter; `ground(centre=true)` and
 `move(by=[x, y, z])` move the whole model (bones too). `export(bake=1024,

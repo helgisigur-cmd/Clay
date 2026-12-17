@@ -6,6 +6,7 @@ import type { GlbFile } from '../src/core/exportGlb';
 import { parseProject, serializeProject } from '../src/core/project';
 import { faceGuide, headFrame } from '../src/core/proportions';
 import { boneIndex } from '../src/core/rig';
+import { pieces } from '../src/core/parts';
 
 function figure(): Clay {
   const clay = new Clay();
@@ -211,4 +212,54 @@ describe('body parts', { timeout: 60_000 }, () => {
     expect(report.issues.messages.filter((m: { severity: number }) => m.severity === 0)).toEqual([]);
     expect(file.triangles).toBeLessThanOrEqual(10_000);
   }, 30_000);
+
+  it('melts the joins into one closed surface, keeping paint, regions and expressions', () => {
+    const clay = figure();
+    expect(() => clay.run('part.fuse')).toThrow(/Nothing to fuse/);
+    clay.run('part.add', { part: 'head' });
+    clay.run('part.add', { part: 'hand' });
+    clay.run('expression.new', { name: 'smile', start: 'smile' });
+    clay.run('paint.all', { color: '#3366cc' });
+    const before = clay.model.mesh!.vertexCount;
+    const heads = regionSize(clay, 'head');
+    clay.run('part.fuse');
+    const m = clay.model.mesh!;
+    expect(openEdges(clay)).toBe(0);
+    const root = pieces(m.index, m.vertexCount);
+    expect(new Set(root).size).toBe(1);
+    // Only the joins change: most points stay.
+    expect(m.vertexCount).toBeGreaterThan(0.7 * before);
+    expect(Math.abs(regionSize(clay, 'head') - heads)).toBeLessThan(0.15 * heads);
+    expect(clay.model.expressions.map((e) => e.name)).toEqual(['smile']);
+    // Paint comes along into the rebuilt band too.
+    const c = m.colors;
+    let off = 0;
+    for (let v = 0; v < m.vertexCount; v++) if (Math.abs(c[v * 3 + 2] - c[0 * 3 + 2]) > 0.02) off++;
+    expect(off).toBe(0);
+    // Still mirror-symmetric in size.
+    const box = m.bounds();
+    expect(Math.abs(box.max.x + box.min.x)).toBeLessThan(0.002);
+    // A part can still be put on again afterwards, and undo brings the separate parts back.
+    clay.run('part.add', { part: 'head', style: 'cartoon' });
+    expect(openEdges(clay)).toBe(0);
+    clay.run('undo');
+    clay.run('undo');
+    expect(new Set(pieces(clay.model.mesh!.index, clay.model.mesh!.vertexCount)).size).toBeGreaterThan(1);
+  });
+
+  it('melts a whole character made of parts, and replays the same', () => {
+    const clay = figure();
+    clay.run('part.add', { part: 'torso', style: 'feminine' });
+    clay.run('part.add', { part: 'head', style: 'cartoon' });
+    clay.run('part.add', { part: 'hand' });
+    clay.run('part.add', { part: 'foot', style: 'boot' });
+    clay.run('part.fuse');
+    expect(openEdges(clay)).toBe(0);
+    const m = clay.model.mesh!;
+    expect(new Set(pieces(m.index, m.vertexCount)).size).toBe(1);
+    const again = new Clay();
+    again.replaceProject(parseProject(serializeProject(clay.project)));
+    expect(again.model.mesh!.vertexCount).toBe(m.vertexCount);
+    expect(Array.from(again.model.mesh!.positions.subarray(0, 300))).toEqual(Array.from(m.positions.subarray(0, 300)));
+  });
 });

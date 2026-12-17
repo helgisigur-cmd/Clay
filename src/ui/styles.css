@@ -733,6 +733,8 @@ button.on { border-color: var(--accent); color: var(--accent); }
 .part-both { display: flex; align-items: center; gap: 8px; font-size: 13px; min-height: 40px; }
 .part-both input { width: 20px; height: 20px; }
 .part-actions { display: flex; gap: 8px; }
+.part-melt { display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--line, #3a3a48); padding-top: 8px; }
+.part-melt button { min-height: 48px; }
 .part-actions button { flex: 1; min-height: 48px; }
 .warn { color: #ffd166; }
 @media (max-width: 700px) {

@@ -32,6 +32,16 @@ export function BodyPartsPanel({ clay, act, onWorkOn, onClose }: {
   const [footStyle, setFootStyle] = useState<FootStyle>('bare');
   const [torsoStyle, setTorsoStyle] = useState<TorsoStyle>('masculine');
   const [both, setBoth] = useState(true);
+  const [melting, setMelting] = useState(false);
+  const anyPart = Object.values(PART_REGIONS).some((r) => regions.has(r));
+  const melt = () => {
+    setMelting(true);
+    // Let the button show "Melting…" before the work starts.
+    setTimeout(() => {
+      act(() => clay.run('part.fuse'), 'Joins melted: the parts are one surface now.');
+      setMelting(false);
+    }, 60);
+  };
   const has = (s: Slot) => regions.has(PART_REGIONS[s]);
   const region = PART_REGIONS[slot];
 
@@ -172,10 +182,21 @@ export function BodyPartsPanel({ clay, act, onWorkOn, onClose }: {
             </button>
             <button data-guide="part-work-on" disabled={!has(slot)} onClick={() => onWorkOn(region)}>Work on it</button>
           </div>
+          <div class="part-melt">
+            <h3 class="part-h">Melt the joins</h3>
+            <p class="small muted">
+              Where parts meet the body you can see a line. Melt joins turns them into one surface: the lines melt away and the
+              rest stays as it is. You can still put a part on again afterwards.
+            </p>
+            <button data-guide="part-fuse" disabled={melting || !anyPart} onClick={melt}>
+              {melting ? 'Melting… (a few seconds)' : 'Melt joins'}
+            </button>
+          </div>
           <details class="guide-rules">
             <summary>How parts join the body</summary>
             <ul class="rules">
-              <li><strong>The new part reaches into the body,</strong> so there is no hole. Where the two meet you can see a line: hide it under a collar, cuffs, gloves, a belt, trousers or boots, or paint over it.</li>
+              <li><strong>The new part reaches into the body,</strong> so there is no hole. Where the two meet you can see a line: tap Melt joins, or hide it under a collar, cuffs, gloves, a belt, trousers or boots.</li>
+              <li><strong>Melting</strong> takes away the hidden inside of the joins and rebuilds a band about two centimetres wide around each, smoothed most at the join itself. Paint, regions, expressions and skin come along.</li>
               <li><strong>Parts are sized from your figure:</strong> the head is as tall as the old one; a hand is about a tenth of the body's height and a foot about a sixth (15%); the torso fits between the neck, shoulders and hips you have.</li>
               <li><strong>A torso cuts at five places:</strong> the neck where it is narrowest, both arms near the shoulder and both legs near the hip. Put the torso on first if you can; parts put on later go on top of it just the same.</li>
               <li><strong>With bones,</strong> parts go where the joints are, and the skin is set up again.</li>

@@ -663,7 +663,7 @@ export function torsoSlot(mesh: SculptMesh, rig: Rig | null): TorsoSlot {
 // ---- cutting the old part away -------------------------------------------
 
 /** Connected pieces of a mesh: a piece number per vertex. */
-function pieces(index: Uint32Array, V: number): Int32Array {
+export function pieces(index: Uint32Array, V: number): Int32Array {
   const parent = new Int32Array(V);
   for (let v = 0; v < V; v++) parent[v] = v;
   const find = (v: number): number => {
@@ -841,11 +841,17 @@ const FOOT_CELL = 0.02;
 const TORSO_CELL = 0.01;
 
 /** A head for the slot, in the model's space. */
-export function buildHead(raw: RawMesh, slot: HeadSlot, style: HeadStyle): RawMesh {
+export function buildHead(raw: RawMesh, slot: HeadSlot, style: HeadStyle, torso?: Uint8Array): RawMesh {
   const H = slot.height;
   const stay = staying(raw, slot.inSlot);
   const rim = rimRadius(raw.positions, stay, [0, slot.cutY, slot.z], [0, 1, 0], [-0.02 * H, 0]);
   if (rim.r === 0) throw new PartError('Clay cannot find the neck to put the head on.');
+  // A torso put on earlier has a wider, rounded neck top: the new neck takes its width just
+  // below the cut, so the two meet without a step.
+  if (torso) {
+    const lower = rimRadius(raw.positions, (v) => torso[v] === 1 && stay(v), [0, slot.cutY, slot.z], [0, 1, 0], [-0.07 * H, -0.02 * H], 1.4 * rim.r);
+    rim.r = Math.max(rim.r, Math.min(lower.r, 1.35 * rim.r));
+  }
   const neck: Neck = { cut: (slot.cutY - slot.chin) / H, z: (rim.centre[2] - slot.z) / H, r: rim.r / H };
   const mesh = meshField(headField(style, neck), [-0.55, neck.cut - 0.36 - neck.r, -0.6], [0.55, 1.06, 0.62], HEAD_CELL, true);
   const p = mesh.positions;

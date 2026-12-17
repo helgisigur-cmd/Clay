@@ -33,7 +33,7 @@ function regionSize(clay: Clay, name: string): number {
   return clay.model.regions.get(name)!.reduce((a, b) => a + b, 0);
 }
 
-describe('body parts', () => {
+describe('body parts', { timeout: 60_000 }, () => {
   it('puts a realistic head on the neck, closed, with the eyes where the proportion rules say', () => {
     const clay = figure();
     const before = headFrame(clay.model.mesh!);

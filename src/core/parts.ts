@@ -6,7 +6,7 @@ import { boneIndex, fitJoints, jointOf, makeRig, type Rig } from './rig';
 import type { Vec3 } from './types';
 
 /**
- * Body parts: ready-made starting models for a head, hands, feet and a torso,
+ * Body parts: ready-made starting models for a head, hands, feet, a torso, arms and legs,
  * put on a figure where its own part was. The old part is cut away (at the
  * neck, wrist, ankle, or the torso's five openings) and the hole is closed;
  * the new part reaches a little way into the body, so the join is hidden. Parts are built
@@ -14,15 +14,18 @@ import type { Vec3 } from './types';
  * classic proportions the Proportions guides show.
  */
 
-export type PartKind = 'head' | 'hand' | 'foot' | 'torso';
+export type PartKind = 'head' | 'hand' | 'foot' | 'torso' | 'arm' | 'leg';
 export type HeadStyle = 'realistic' | 'cartoon';
 export type HandStyle = 'relaxed' | 'open';
 export type FootStyle = 'bare' | 'boot';
 export type TorsoStyle = 'masculine' | 'feminine';
 export type HandSide = 'left' | 'right' | 'both';
+export type LimbStyle = 'lean' | 'strong';
 
 type Styles<S extends string> = Record<S, { label: string; hint: string }>;
-export const PART_STYLES: { head: Styles<HeadStyle>; hand: Styles<HandStyle>; foot: Styles<FootStyle>; torso: Styles<TorsoStyle> } = {
+export const PART_STYLES: {
+  head: Styles<HeadStyle>; hand: Styles<HandStyle>; foot: Styles<FootStyle>; torso: Styles<TorsoStyle>; arm: Styles<LimbStyle>; leg: Styles<LimbStyle>;
+} = {
   head: {
     realistic: {
       label: 'Realistic head',
@@ -45,10 +48,21 @@ export const PART_STYLES: { head: Styles<HeadStyle>; hand: Styles<HandStyle>; fo
     masculine: { label: 'Broad torso', hint: 'Wide shoulders and ribcage, chest muscles, a narrow waist and hips. Collarbones, a navel and a groove down the back.' },
     feminine: { label: 'Curvy torso', hint: 'A narrower ribcage and waist, wider hips, a chest and rounder seat. Collarbones, a navel and a groove down the back.' },
   },
+  arm: {
+    lean: { label: 'Lean arm', hint: 'Slim, with soft muscle shapes: the shoulder cap, biceps and triceps, a narrow elbow and a forearm that tapers to a flat wrist.' },
+    strong: { label: 'Strong arm', hint: 'The same forms, bigger: a round shoulder cap, a full biceps in front and triceps behind, a thick forearm below the elbow.' },
+  },
+  leg: {
+    lean: { label: 'Lean leg', hint: 'Slim, with soft muscle shapes: the thigh tapers to the knee, a kneecap, the calf higher on the outside and lower on the inside.' },
+    strong: { label: 'Strong leg', hint: 'The same forms, bigger: a full thigh with the teardrop muscle above the knee on the inside, a big two-headed calf.' },
+  },
 };
 
 export function isPartKind(v: unknown): v is PartKind {
-  return v === 'head' || v === 'hand' || v === 'foot' || v === 'torso';
+  return v === 'head' || v === 'hand' || v === 'foot' || v === 'torso' || v === 'arm' || v === 'leg';
+}
+export function isLimbStyle(v: unknown): v is LimbStyle {
+  return v === 'lean' || v === 'strong';
 }
 export function isFootStyle(v: unknown): v is FootStyle {
   return v === 'bare' || v === 'boot';
@@ -69,6 +83,7 @@ export function isHandSide(v: unknown): v is HandSide {
 /** The region names parts get, so Close-up and the paint tools can pick them. */
 export const PART_REGIONS = {
   head: 'head', left: 'left_hand', right: 'right_hand', leftFoot: 'left_foot', rightFoot: 'right_foot', torso: 'torso',
+  leftArm: 'left_arm', rightArm: 'right_arm', leftLeg: 'left_leg', rightLeg: 'right_leg',
 } as const;
 
 /** Why a part cannot be put on, in words for the person. */
@@ -394,6 +409,138 @@ function torsoField(style: TorsoStyle, f: TorsoFrame) {
   };
 }
 
+// ---- arms and legs ---------------------------------------------------------
+
+/**
+ * An arm or a leg, in metres on a 1.75 m figure, along its own axis: u from the
+ * cut at the shoulder or hip (0) to the cut at the wrist or ankle (L), the
+ * elbow or knee at u = bend. Round it, a = to the front and b = down (arm) or
+ * to the inside (leg). The ends are round and as wide as the model there (r0,
+ * r1), so they meet it without a step; between them the shape follows the
+ * muscles. A short stub reaches past each end into the body, the hand or the foot.
+ */
+interface LimbFrame {
+  L: number;
+  bend: number;
+  /** The body's outline at the shoulder or hip cut: its radius in each of RIM_BINS directions round the limb. */
+  r0: number[];
+  r1: number;
+  /** Where what is left of the body begins, before the root (<= 0) and past the end (>= L): the stubs reach that far at full width. */
+  in0: number;
+  in1: number;
+}
+
+const RIM_BINS = 24;
+
+/** A radius per direction round the limb, read from bins (angle 0 = to the front). */
+function binRadius(bins: number[], th: number): number {
+  const x = ((th / (2 * Math.PI)) * bins.length + bins.length) % bins.length;
+  const i = Math.floor(x), t = x - i;
+  return bins[i] * (1 - t) + bins[(i + 1) % bins.length] * t;
+}
+
+/** A muscle: a bulge along the limb (u, width su) on one side of it (angle th, spread w), in degrees. */
+type Lobe = [amp: number, uc: number, su: number, th: number, w: number];
+
+const RAD = Math.PI / 180;
+
+/** A smooth curve through (u, r) points. */
+function profile(pts: [number, number][]) {
+  return (u: number): number => {
+    if (u <= pts[0][0]) return pts[0][1];
+    const n = pts.length - 1;
+    if (u >= pts[n][0]) return pts[n][1];
+    let i = 0;
+    while (u > pts[i + 1][0]) i++;
+    const p0 = pts[Math.max(0, i - 1)], p1 = pts[i], p2 = pts[i + 1], p3 = pts[Math.min(n, i + 2)];
+    const t = (u - p1[0]) / (p2[0] - p1[0]);
+    // Catmull-Rom on the radii, with slopes scaled to the uneven spacing.
+    const m1 = ((p2[1] - p0[1]) / (p2[0] - p0[0] || 1)) * (p2[0] - p1[0]);
+    const m2 = ((p3[1] - p1[1]) / (p3[0] - p1[0] || 1)) * (p2[0] - p1[0]);
+    const t2 = t * t, t3 = t2 * t;
+    return (2 * t3 - 3 * t2 + 1) * p1[1] + (t3 - 2 * t2 + t) * m1 + (-2 * t3 + 3 * t2) * p2[1] + (t3 - t2) * m2;
+  };
+}
+
+const smooth01 = (e0: number, e1: number, x: number): number => {
+  const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)));
+  return t * t * (3 - 2 * t);
+};
+
+/** The limb's own radii along it (shoulder or hip, upper, above the bend, bend, below it, lower, wrist or ankle), in metres on a 1.75 m figure. */
+const LIMB_RADII: Record<'arm' | 'leg', Record<LimbStyle, number[]>> = {
+  arm: { strong: [0.05, 0.046, 0.041, 0.039, 0.041, 0.034, 0.029], lean: [0.045, 0.041, 0.036, 0.034, 0.036, 0.03, 0.026] },
+  leg: { strong: [0.094, 0.08, 0.06, 0.053, 0.056, 0.044, 0.038], lean: [0.086, 0.072, 0.054, 0.048, 0.05, 0.04, 0.035] },
+};
+
+function limbField(kind: 'arm' | 'leg', style: LimbStyle, f: LimbFrame) {
+  const { L, bend: E, r1 } = f;
+  const F = L - E;
+  const big = style === 'strong';
+  const m = big ? 1 : 0.55;
+  let nominal: [number, number][], lobes: Lobe[], flat: number;
+  const r = LIMB_RADII[kind][style];
+  if (kind === 'arm') {
+    nominal = [[0, r[0]], [0.5 * E, r[1]], [0.88 * E, r[2]], [E, r[3]], [E + 0.22 * F, r[4]], [E + 0.6 * F, r[5]], [L, r[6]]];
+    lobes = [
+      [0.008, 0.02 * E, 0.35 * E, -90, 125], // the shoulder cap (deltoid), on top
+      [0.008, 0.52 * E, 0.26 * E, 0, 70], // biceps, in front
+      [0.007, 0.38 * E, 0.32 * E, -165, 80], // triceps, behind
+      [0.004, E + 0.005, 0.022, 180, 40], // the point of the elbow
+      [0.007, E + 0.18 * F, 0.2 * F, -60, 85], // the forearm's top (brachioradialis)
+      [0.005, E + 0.26 * F, 0.22 * F, 115, 75], // the forearm's underside
+    ];
+    flat = 0.16; // the wrist: wider front to back than up and down
+  } else {
+    nominal = [[0, r[0]], [0.45 * E, r[1]], [0.86 * E, r[2]], [E, r[3]], [E + 0.25 * F, r[4]], [E + 0.62 * F, r[5]], [L, r[6]]];
+    lobes = [
+      [0.012, 0.45 * E, 0.3 * E, -20, 100], // the front of the thigh (quadriceps)
+      [0.011, 0.86 * E, 0.1 * E, 60, 60], // the teardrop above the knee, on the inside
+      [0.008, 0.4 * E, 0.3 * E, 180, 80], // hamstrings, behind
+      [0.008, 0.08 * E, 0.25 * E, 110, 60], // the inner thigh
+      [0.007, E - 0.004, 0.02, 0, 45], // kneecap
+      [0.014, E + 0.29 * F, 0.15 * F, 150, 60], // calf, inner head: lower and bigger
+      [0.011, E + 0.22 * F, 0.13 * F, -150, 55], // calf, outer head: higher
+      [0.004, E + 0.25 * F, 0.2 * F, -30, 45], // the muscle beside the shin bone
+      [-0.004, E + 0.5 * F, 0.35 * F, 10, 30], // the flat of the shin
+    ];
+    flat = 0;
+  }
+  const nom = profile(nominal);
+  const { r0, in0, in1 } = f;
+  const n0 = nom(0), n1 = nom(L);
+  const fadeIn = 0.4 * E, fadeOut = (kind === 'arm' ? 0.45 : 0.4) * F;
+  const base = (u: number, root: number) => nom(u) + (root - n0) * (1 - smooth01(0, fadeIn, u)) + (r1 - n1) * smooth01(L - fadeOut, L, u);
+  const coses = lobes.map((l) => Math.cos(l[4] * RAD));
+  // The stubs: full width as far as the body, the hand or the foot begins, then narrowing.
+  const s0 = (kind === 'arm' ? 0.06 : 0.07) - in0, s1 = (kind === 'arm' ? 0.025 : 0.05) + (in1 - L);
+  const full0 = in0 - 0.006, full1 = in1 + 0.006;
+  const tipEnd = kind === 'arm' ? 0.5 : 0.8;
+  return (u: number, a: number, b: number): number => {
+    const rho = Math.hypot(a, b);
+    let R: number;
+    const th = Math.atan2(b, a);
+    const root = binRadius(r0, th);
+    if (u <= 0) R = root * (1 - 0.2 * smooth01(full0, -s0, u));
+    else if (u >= L) R = r1 * (1 - (1 - tipEnd) * smooth01(full1, L + s1, u));
+    else {
+      let bump = 0;
+      for (let i = 0; i < lobes.length; i++) {
+        const [amp, uc, su, thc, ] = lobes[i];
+        const c = Math.cos(th - thc * RAD);
+        if (c <= coses[i]) continue;
+        const ang = (c - coses[i]) / (1 - coses[i]);
+        const along = (u - uc) / su;
+        bump += amp * m * ang * ang * Math.exp(-along * along);
+      }
+      const ends = smooth01(0, 0.05, u) * smooth01(L, L - 0.04, u);
+      const wrist = flat * Math.cos(2 * th) * Math.exp(-(((u - (L - 0.12 * F)) / (0.12 * F)) ** 2)) * smooth01(L, L - 0.03, u);
+      R = base(u, root) * (1 + wrist) + bump * ends;
+    }
+    return Math.max(rho - R, -s0 - u, u - L - s1);
+  };
+}
+
 /** Mesh a field inside a box (any box: the grid is moved to sit around it). */
 function meshField(field: (x: number, y: number, z: number) => number, min: Vec3, max: Vec3, cell: number, symmetric: boolean): RawMesh {
   const ox = symmetric ? 0 : (min[0] + max[0]) / 2, oz = (min[2] + max[2]) / 2;
@@ -511,6 +658,13 @@ export function handSlot(mesh: SculptMesh, rig: Rig | null, side: 'left' | 'righ
   return limbSlotFrom(wrist, dir, length, side);
 }
 
+/** A hand's or foot's slot at a place remembered from the last one put on there. */
+export function endSlotAt(mesh: SculptMesh, kind: 'hand' | 'foot', at: Vec3, dir: Vec3, side: 'left' | 'right'): HandSlot {
+  const box = mesh.bounds();
+  const height = box.max.y - box.min.y;
+  return limbSlotFrom(at, dir, (kind === 'hand' ? 0.107 : 0.15) * height, side);
+}
+
 /** The same slot on the other side of the body (exactly mirrored, so mirrored sculpting stays exact). */
 export function mirrorSlot(slot: HandSlot): HandSlot {
   return limbSlotFrom([-slot.wrist[0], slot.wrist[1], slot.wrist[2]], [-slot.dir[0], slot.dir[1], slot.dir[2]], slot.length, slot.side === 'left' ? 'right' : 'left');
@@ -586,7 +740,7 @@ export interface TorsoSlot {
 export const TORSO_SHARE = 0.75;
 
 /** Where a torso goes: everything between the neck, the shoulders and the hips. */
-export function torsoSlot(mesh: SculptMesh, rig: Rig | null): TorsoSlot {
+export function torsoSlot(mesh: SculptMesh, rig: Rig | null, anchors?: ReadonlyMap<string, [Vec3, Vec3]>): TorsoSlot {
   const box = mesh.bounds();
   const k = (box.max.y - box.min.y) / 1.75;
   const joint = humanJoints(mesh, rig, 'A torso goes');
@@ -598,7 +752,9 @@ export function torsoSlot(mesh: SculptMesh, rig: Rig | null): TorsoSlot {
   if (armDir[0] < 0.7) throw new PartError('A torso goes on a figure with its arms held out (a T-pose), as the Figure starts.');
   if (legDir[1] > -0.7) throw new PartError('A torso goes on a figure standing with its legs straight down, as the Figure starts.');
   const lerp = (a: Vec3, b: Vec3, t: number): Vec3 => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
-  const armAt = lerp(ua, la, 0.3), legAt = lerp(ul, ll, 0.3);
+  // Where arms and legs were put on before, if any, so the openings meet them.
+  const armHere = anchors?.get('left_shoulder')?.[0], legHere = anchors?.get('left_hip')?.[0];
+  const armAt = armHere ?? lerp(ua, la, 0.3), legAt = legHere ?? lerp(ul, ll, 0.3);
   const p = mesh.positions, V = mesh.vertexCount;
   const beyond = (x: number, y: number, z: number) =>
     (x - armAt[0]) * armDir[0] + (y - armAt[1]) * armDir[1] + (z - armAt[2]) * armDir[2] > 0 ||
@@ -649,8 +805,8 @@ export function torsoSlot(mesh: SculptMesh, rig: Rig | null): TorsoSlot {
     return [c[0] / m, c[1] / m, c[2] / m];
   };
   const neckAt: Vec3 = [0, neckCut, neckZ];
-  const arm = centre(armAt, armDir, 0.1 * k);
-  const leg = centre(legAt, legDir, 0.14 * k);
+  const arm = armHere ?? centre(armAt, armDir, 0.1 * k);
+  const leg = legHere ?? centre(legAt, legDir, 0.14 * k);
   return {
     neckY: neckJ[1], hipY: ul[1], z: zc, neckR,
     neck: { at: neckAt, dir: [0, 1, 0], root: [0, neckJ[1] - 0.05 * k, neckAt[2]] },
@@ -658,6 +814,114 @@ export function torsoSlot(mesh: SculptMesh, rig: Rig | null): TorsoSlot {
     leg: { at: leg, dir: legDir, root: [ul[0], ul[1], leg[2]] },
     inSlot,
   };
+}
+
+/** Where an arm or a leg goes: from the cut at the shoulder or hip to the cut at the wrist or ankle. */
+export interface LimbSlot {
+  kind: 'arm' | 'leg';
+  /** The middle of the cut at the shoulder or hip, and of the cut at the wrist or ankle. */
+  root: Vec3;
+  end: Vec3;
+  /** From root to end. */
+  dir: Vec3;
+  /** How far along the elbow or knee is, and the end. */
+  bend: number;
+  length: number;
+  /** Size of the figure: 1 for a 1.75 m figure. */
+  k: number;
+  side: 'left' | 'right';
+  inSlot: (p: Float32Array, v: number) => boolean;
+}
+
+function limbSlotOf(kind: 'arm' | 'leg', root: Vec3, end: Vec3, bendAt: Vec3, k: number, side: 'left' | 'right'): LimbSlot {
+  const s = side === 'left' ? 1 : -1;
+  const d = norm([end[0] - root[0], end[1] - root[1], end[2] - root[2]]);
+  const length = (end[0] - root[0]) * d[0] + (end[1] - root[1]) * d[1] + (end[2] - root[2]) * d[2];
+  const bend = (bendAt[0] - root[0]) * d[0] + (bendAt[1] - root[1]) * d[1] + (bendAt[2] - root[2]) * d[2];
+  const reach = (kind === 'arm' ? 0.1 : 0.15) * k;
+  return {
+    kind, root, end, dir: d, bend, length, k, side,
+    inSlot: (p, v) => {
+      if (p[v * 3] * s <= 0) return false;
+      const x = p[v * 3] - root[0], y = p[v * 3 + 1] - root[1], z = p[v * 3 + 2] - root[2];
+      const t = x * d[0] + y * d[1] + z * d[2];
+      return t > 0 && t < length && x * x + y * y + z * z - t * t < reach * reach;
+    },
+  };
+}
+
+/** Where an arm or a leg goes, from the bones (or a skeleton fitted for the moment): the left one; the right is its mirror image. */
+export function limbSlot(mesh: SculptMesh, rig: Rig | null, kind: 'arm' | 'leg', side: 'left' | 'right', anchors?: ReadonlyMap<string, [Vec3, Vec3]>): LimbSlot {
+  const box = mesh.bounds();
+  const k = (box.max.y - box.min.y) / 1.75;
+  const joint = humanJoints(mesh, rig, kind === 'arm' ? 'Arms go' : 'Legs go');
+  const pre = side === 'left' ? 'Left' : 'Right';
+  const s = side === 'left' ? 1 : -1;
+  const a = joint(`${pre}${kind === 'arm' ? 'UpperArm' : 'UpperLeg'}`);
+  const b = joint(`${pre}${kind === 'arm' ? 'LowerArm' : 'LowerLeg'}`);
+  const c = joint(`${pre}${kind === 'arm' ? 'Hand' : 'Foot'}`);
+  const along = norm([c[0] - a[0], c[1] - a[1], c[2] - a[2]]);
+  if (kind === 'arm' && along[0] * s < 0.7) throw new PartError('Arms go on a figure with its arms held out (a T-pose), as the Figure starts.');
+  if (kind === 'leg' && along[1] > -0.7) throw new PartError('Legs go on a figure standing with its legs straight down, as the Figure starts.');
+  // The same cuts as the torso, hands and feet use: 0.3 of the way down the upper arm or thigh,
+  // and the wrist or just above the ankle.
+  const lerp = (p: Vec3, q: Vec3, t: number): Vec3 => [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t, p[2] + (q[2] - p[2]) * t];
+  let root = lerp(a, b, 0.3);
+  let end: Vec3 = c;
+  if (kind === 'leg') {
+    const down = norm([c[0] - b[0], c[1] - b[1], c[2] - b[2]]);
+    end = [c[0] - down[0] * 0.1 * k, c[1] - down[1] * 0.1 * k, c[2] - down[2] * 0.1 * k];
+  }
+  // Centre each cut on the limb itself (bones may sit a little off it).
+  const p = mesh.positions, V = mesh.vertexCount;
+  const centre = (at: Vec3, reach: number): Vec3 => {
+    const sum = [0, 0, 0];
+    let n = 0;
+    for (let v = 0; v < V; v++) {
+      if (p[v * 3] * s <= 0) continue;
+      const x = p[v * 3] - at[0], y = p[v * 3 + 1] - at[1], z = p[v * 3 + 2] - at[2];
+      const t = x * along[0] + y * along[1] + z * along[2];
+      if (Math.abs(t) < 0.012 * k && x * x + y * y + z * z - t * t < reach * reach) {
+        sum[0] += p[v * 3]; sum[1] += p[v * 3 + 1]; sum[2] += p[v * 3 + 2]; n++;
+      }
+    }
+    if (!n) throw new PartError(`Clay cannot find the ${kind === 'arm' ? 'arm' : 'leg'}. Add bones first: Bones → Human.`);
+    return [sum[0] / n, sum[1] / n, sum[2] / n];
+  };
+  const reach = (kind === 'arm' ? 0.09 : 0.13) * k;
+  // Where parts were put on before, if any; else on the limb itself.
+  const rootAt = anchors?.get(`${side}_${kind === 'arm' ? 'shoulder' : 'hip'}`);
+  const endAt = anchors?.get(`${side}_${kind === 'arm' ? 'wrist' : 'ankle'}`);
+  root = rootAt ? rootAt[0] : centre(root, reach);
+  end = endAt ? endAt[0] : centre(end, reach);
+  return limbSlotOf(kind, root, end, b, k, side);
+}
+
+/** The places a part put on in this slot fixes, for the next part there. */
+export function slotAnchors(slot: HeadSlot | HandSlot | TorsoSlot | LimbSlot): [string, [Vec3, Vec3]][] {
+  if ('kind' in slot) {
+    const [a, b] = slot.kind === 'arm' ? ['shoulder', 'wrist'] : ['hip', 'ankle'];
+    return [[`${slot.side}_${a}`, [slot.root, slot.dir]], [`${slot.side}_${b}`, [slot.end, slot.dir]]];
+  }
+  if ('wrist' in slot) {
+    // A hand points along the arm, a foot down the leg.
+    return [[`${slot.side}_${slot.dir[1] < -0.7 ? 'ankle' : 'wrist'}`, [slot.wrist, slot.dir]]];
+  }
+  if ('arm' in slot) {
+    const m = (q: Vec3): Vec3 => [-q[0], q[1], q[2]];
+    return [
+      ['left_shoulder', [slot.arm.at, slot.arm.dir]], ['right_shoulder', [m(slot.arm.at), m(slot.arm.dir)]],
+      ['left_hip', [slot.leg.at, slot.leg.dir]], ['right_hip', [m(slot.leg.at), m(slot.leg.dir)]],
+    ];
+  }
+  return [];
+}
+
+/** The same arm or leg slot on the other side (exactly mirrored). */
+export function mirrorLimbSlot(slot: LimbSlot): LimbSlot {
+  const m = (q: Vec3): Vec3 => [-q[0], q[1], q[2]];
+  const bendAt: Vec3 = [slot.root[0] + slot.dir[0] * slot.bend, slot.root[1] + slot.dir[1] * slot.bend, slot.root[2] + slot.dir[2] * slot.bend];
+  return limbSlotOf(slot.kind, m(slot.root), m(slot.end), m(bendAt), slot.k, slot.side === 'left' ? 'right' : 'left');
 }
 
 // ---- cutting the old part away -------------------------------------------
@@ -819,6 +1083,25 @@ function rimRadius(p: Float32Array, keep: (v: number) => boolean, centre: Vec3, 
   return { r, centre: c as Vec3 };
 }
 
+/** Like rimRadius, but the average distance from the axis: the round shape that fits the rim best. */
+function fitRadius(p: Float32Array, keep: (v: number) => boolean, centre: Vec3, axis: Vec3, band: [number, number], maxR: number): { r: number; centre: Vec3 } {
+  const at = rimRadius(p, keep, centre, axis, band, maxR);
+  if (at.r === 0) return at;
+  const c = at.centre;
+  let sum = 0, n = 0;
+  for (let v = 0; v < p.length / 3; v++) {
+    if (!keep(v)) continue;
+    const x = p[v * 3] - centre[0], y = p[v * 3 + 1] - centre[1], z = p[v * 3 + 2] - centre[2];
+    const t = x * axis[0] + y * axis[1] + z * axis[2];
+    if (t < band[0] || t > band[1] || x * x + y * y + z * z - t * t >= maxR * maxR) continue;
+    const qx = p[v * 3] - c[0], qy = p[v * 3 + 1] - c[1], qz = p[v * 3 + 2] - c[2];
+    const s = qx * axis[0] + qy * axis[1] + qz * axis[2];
+    sum += Math.hypot(qx - s * axis[0], qy - s * axis[1], qz - s * axis[2]);
+    n++;
+  }
+  return { r: sum / n, centre: c };
+}
+
 /** The pieces of the model that stay (not mostly inside the slot), as a test per point. */
 function staying(raw: RawMesh, inSlot: (p: Float32Array, v: number) => boolean, share = 0.5): (v: number) => boolean {
   const V = raw.positions.length / 3;
@@ -844,7 +1127,9 @@ const TORSO_CELL = 0.01;
 export function buildHead(raw: RawMesh, slot: HeadSlot, style: HeadStyle, torso?: Uint8Array): RawMesh {
   const H = slot.height;
   const stay = staying(raw, slot.inSlot);
-  const rim = rimRadius(raw.positions, stay, [0, slot.cutY, slot.z], [0, 1, 0], [-0.02 * H, 0]);
+  // The thinnest band below the cut that has points (a torso put on earlier is a coarser grid).
+  let rim = { r: 0, centre: [0, slot.cutY, slot.z] as Vec3 };
+  for (const w of [0.02, 0.04, 0.07]) if (rim.r === 0) rim = rimRadius(raw.positions, stay, [0, slot.cutY, slot.z], [0, 1, 0], [-w * H, 0], 0.45 * H);
   if (rim.r === 0) throw new PartError('Clay cannot find the neck to put the head on.');
   // A torso put on earlier has a wider, rounded neck top: the new neck takes its width just
   // below the cut, so the two meet without a step.
@@ -946,6 +1231,112 @@ export function buildTorso(raw: RawMesh, slot: TorsoSlot, style: TorsoStyle): Ra
     p[i] *= k;
     p[i + 1] = slot.hipY + (p[i + 1] - 0.9) * k;
     p[i + 2] = slot.z + p[i + 2] * k;
+  }
+  return mesh;
+}
+
+/**
+ * An arm or a leg for the slot, in the model's space. The hand or foot beyond
+ * the wrist or ankle cut is narrowed (or widened) in `raw` itself, near the cut,
+ * to fit the new limb.
+ */
+export function buildLimb(raw: RawMesh, slot: LimbSlot, style: LimbStyle): RawMesh {
+  const { k, dir: d, side } = slot;
+  const sx = side === 'left' ? 1 : -1;
+  const P = raw.positions;
+  const outside = (v: number) => P[v * 3] * sx > 0 && !slot.inSlot(P, v);
+  const maxR = (slot.kind === 'arm' ? 0.1 : 0.14) * k;
+  // The limb's own directions: along it, to the front, and down (arm) or inwards (leg).
+  const fz = [0 - d[2] * d[0], 0 - d[2] * d[1], 1 - d[2] * d[2]];
+  const fr = norm(Math.hypot(fz[0], fz[1], fz[2]) < 1e-3 ? [0, 1, 0] : fz);
+  const c = [d[1] * fr[2] - d[2] * fr[1], d[2] * fr[0] - d[0] * fr[2], d[0] * fr[1] - d[1] * fr[0]];
+  const mb: Vec3 = [c[0] * sx, c[1] * sx, c[2] * sx];
+  /** A point's place round an axis through o: along it, and across it (front, down/in). */
+  const local = (v: number, o: Vec3) => {
+    const x = P[v * 3] - o[0], y = P[v * 3 + 1] - o[1], z = P[v * 3 + 2] - o[2];
+    return [x * d[0] + y * d[1] + z * d[2], x * fr[0] + y * fr[1] + z * fr[2], x * mb[0] + y * mb[1] + z * mb[2]];
+  };
+  // At the shoulder or hip the limb takes the body's own outline (the hip of a figure is not
+  // round), measured where what is left of the body begins.
+  let in0 = -Infinity;
+  for (let v = 0; v < P.length / 3; v++) {
+    if (!outside(v)) continue;
+    const [t, a, b] = local(v, slot.root);
+    if (t <= 0 && t > -0.1 * k && a * a + b * b < maxR * maxR) in0 = Math.max(in0, t);
+  }
+  if (!Number.isFinite(in0)) throw new PartError(`Clay cannot find where the ${slot.kind} joins the body.`);
+  const bins = new Array<number>(RIM_BINS).fill(0);
+  for (let v = 0; v < P.length / 3; v++) {
+    if (!outside(v)) continue;
+    const [t, a, b] = local(v, slot.root);
+    if (t > in0 + 1e-6 || t < in0 - (slot.kind === 'arm' ? 0.015 : 0.05) * k || a * a + b * b >= maxR * maxR) continue;
+    const i = Math.floor(((Math.atan2(b, a) / (2 * Math.PI)) * RIM_BINS + RIM_BINS) % RIM_BINS);
+    bins[i] = Math.max(bins[i], Math.hypot(a, b));
+  }
+  // Fill the directions no point fell in from their neighbours, then even it out.
+  const known = bins.map((r, i) => [i, r]).filter(([, r]) => r > 0);
+  if (known.length < 3) throw new PartError(`Clay cannot find where the ${slot.kind} joins the body.`);
+  for (let i = 0; i < RIM_BINS; i++) {
+    if (bins[i] > 0) continue;
+    let lo = i, hi = i;
+    while (bins[(lo + RIM_BINS) % RIM_BINS] === 0) lo--;
+    while (bins[hi % RIM_BINS] === 0) hi++;
+    const t = (i - lo) / (hi - lo);
+    bins[i] = -(bins[(lo + RIM_BINS) % RIM_BINS] * (1 - t) + bins[hi % RIM_BINS] * t); // negative: filled
+  }
+  let r0 = bins.map(Math.abs);
+  for (let pass = 0; pass < 2; pass++) r0 = r0.map((r, i) => (r0[(i + RIM_BINS - 1) % RIM_BINS] + 2 * r + r0[(i + 1) % RIM_BINS]) / 4);
+  // At the wrist or ankle the limb has its own size; the hand or foot beyond it (the figure's
+  // own, or a part put on earlier) is narrowed or widened from where it begins, to fit.
+  const r1 = LIMB_RADII[slot.kind][style][6] * k;
+  let in1 = Infinity;
+  for (let v = 0; v < P.length / 3; v++) {
+    if (!outside(v)) continue;
+    const [t, a, b] = local(v, slot.end);
+    if (t >= -0.002 * k && t < 0.1 * k && a * a + b * b < 0.64 * maxR * maxR) in1 = Math.min(in1, t);
+  }
+  if (!Number.isFinite(in1)) throw new PartError(`Clay cannot find where the ${slot.kind} joins the ${slot.kind === 'arm' ? 'hand' : 'foot'}.`);
+  const from: Vec3 = [slot.end[0] + d[0] * in1, slot.end[1] + d[1] * in1, slot.end[2] + d[2] * in1];
+  const far = fitRadius(P, outside, from, d, [-1e-6, 0.012 * k], maxR * 0.8);
+  if (far.r === 0) throw new PartError(`Clay cannot find where the ${slot.kind} joins the ${slot.kind === 'arm' ? 'hand' : 'foot'}.`);
+  const scale = Math.min(1.6, Math.max(0.4, r1 / far.r));
+  const fall = (slot.kind === 'arm' ? 0.035 : 0.12) * k;
+  const c1 = far.centre;
+  const moves: [number, number][] = [];
+  for (let v = 0; v < P.length / 3; v++) {
+    if (!outside(v)) continue;
+    const [t, a, b] = local(v, from);
+    if (t < -0.002 * k || t > fall || a * a + b * b > maxR * maxR) continue;
+    moves.push([v, scale + (1 - scale) * smooth01(0, fall, t)]);
+  }
+  for (const q of raw.base && raw.base !== P ? [P, raw.base] : [P]) {
+    for (const [v, f] of moves) {
+      const qx = q[v * 3] - c1[0], qy = q[v * 3 + 1] - c1[1], qz = q[v * 3 + 2] - c1[2];
+      const s = qx * d[0] + qy * d[1] + qz * d[2];
+      q[v * 3] = c1[0] + s * d[0] + (qx - s * d[0]) * f;
+      q[v * 3 + 1] = c1[1] + s * d[1] + (qy - s * d[1]) * f;
+      q[v * 3 + 2] = c1[2] + s * d[2] + (qz - s * d[2]) * f;
+    }
+  }
+  const frame: LimbFrame = {
+    L: slot.length / k, bend: slot.bend / k, r0: r0.map((r) => r / k), r1: r1 / k, in0: in0 / k, in1: (slot.length + in1) / k,
+  };
+  const R = Math.max(...frame.r0, frame.r1, slot.kind === 'arm' ? 0.06 : 0.1) * 1.35 + 0.02;
+  const cell = slot.kind === 'arm' ? 0.006 : 0.008;
+  const field = limbField(slot.kind, style, frame);
+  const mesh = meshField((x, y, z) => field(x, y, z), [frame.in0 - 0.08, -R, -R], [frame.in1 + 0.06, R, R], cell, false);
+  const p = mesh.positions, o = slot.root;
+  for (let i = 0; i < p.length; i += 3) {
+    const u = p[i] * k, a = p[i + 1] * k, b = p[i + 2] * k;
+    p[i] = o[0] + u * d[0] + a * fr[0] + b * mb[0];
+    p[i + 1] = o[1] + u * d[1] + a * fr[1] + b * mb[1];
+    p[i + 2] = o[2] + u * d[2] + a * fr[2] + b * mb[2];
+  }
+  // (along, front, down/in) is a left-handed frame on one side: turn the triangles round there.
+  const det = d[0] * (fr[1] * mb[2] - fr[2] * mb[1]) - d[1] * (fr[0] * mb[2] - fr[2] * mb[0]) + d[2] * (fr[0] * mb[1] - fr[1] * mb[0]);
+  if (det < 0) {
+    const idx = mesh.index;
+    for (let t = 0; t < idx.length; t += 3) [idx[t + 1], idx[t + 2]] = [idx[t + 2], idx[t + 1]];
   }
   return mesh;
 }

@@ -1,15 +1,19 @@
 import type { ComponentChildren } from 'preact';
 import { useState } from 'preact/hooks';
 import type { Clay } from '../core/clay';
-import { PART_REGIONS, PART_STYLES, type FootStyle, type HandSide, type HandStyle, type HeadStyle, type TorsoStyle } from '../core/parts';
-import { FaceFrontPic, FootStylePic, HandStylePic, TorsoStylePic } from './Pictures';
+import { PART_REGIONS, PART_STYLES, type FootStyle, type HandSide, type HandStyle, type HeadStyle, type LimbStyle, type TorsoStyle } from '../core/parts';
+import { FaceFrontPic, FootStylePic, HandStylePic, LimbStylePic, TorsoStylePic } from './Pictures';
 
 type Act = (fn: () => unknown, success?: string) => void;
-type Slot = 'head' | 'torso' | 'left' | 'right' | 'leftFoot' | 'rightFoot';
+type Slot = 'head' | 'torso' | 'left' | 'right' | 'leftFoot' | 'rightFoot' | 'leftArm' | 'rightArm' | 'leftLeg' | 'rightLeg';
 
 const SLOT_LABEL: Record<Slot, string> = {
   head: 'Head', torso: 'Torso', left: 'Left hand', right: 'Right hand', leftFoot: 'Left foot', rightFoot: 'Right foot',
+  leftArm: 'Left arm', rightArm: 'Right arm', leftLeg: 'Left leg', rightLeg: 'Right leg',
 };
+const isArm = (s: Slot): s is 'leftArm' | 'rightArm' => s === 'leftArm' || s === 'rightArm';
+const isLeg = (s: Slot): s is 'leftLeg' | 'rightLeg' => s === 'leftLeg' || s === 'rightLeg';
+const isLeftSide = (s: Slot) => s === 'left' || s === 'leftFoot' || s === 'leftArm' || s === 'leftLeg';
 const isFoot = (s: Slot): s is 'leftFoot' | 'rightFoot' => s === 'leftFoot' || s === 'rightFoot';
 const isHand = (s: Slot): s is 'left' | 'right' => s === 'left' || s === 'right';
 
@@ -31,6 +35,8 @@ export function BodyPartsPanel({ clay, act, onWorkOn, onClose }: {
   const [handStyle, setHandStyle] = useState<HandStyle>('relaxed');
   const [footStyle, setFootStyle] = useState<FootStyle>('bare');
   const [torsoStyle, setTorsoStyle] = useState<TorsoStyle>('masculine');
+  const [armStyle, setArmStyle] = useState<LimbStyle>('lean');
+  const [legStyle, setLegStyle] = useState<LimbStyle>('lean');
   const [both, setBoth] = useState(true);
   const [melting, setMelting] = useState(false);
   const anyPart = Object.values(PART_REGIONS).some((r) => regions.has(r));
@@ -50,6 +56,12 @@ export function BodyPartsPanel({ clay, act, onWorkOn, onClose }: {
       act(() => clay.run('part.add', { part: 'head', style: headStyle }), `${PART_STYLES.head[headStyle].label} on. Tap Work on it to sculpt it close up.`);
     } else if (slot === 'torso') {
       act(() => clay.run('part.add', { part: 'torso', style: torsoStyle }), `${PART_STYLES.torso[torsoStyle].label} on. Tap Work on it to sculpt it close up.`);
+    } else if (isArm(slot) || isLeg(slot)) {
+      const part = isArm(slot) ? 'arm' : 'leg';
+      const style = isArm(slot) ? armStyle : legStyle;
+      const side: HandSide = both ? 'both' : isLeftSide(slot) ? 'left' : 'right';
+      const what = side === 'both' ? (part === 'arm' ? 'Arms' : 'Legs') : SLOT_LABEL[slot];
+      act(() => clay.run('part.add', { part, style, side }), `${what} on. Tap Work on it to sculpt close up.`);
     } else if (isFoot(slot)) {
       const side: HandSide = both ? 'both' : slot === 'leftFoot' ? 'left' : 'right';
       const what = footStyle === 'boot' ? (side === 'both' ? 'Boots' : 'Boot') : side === 'both' ? 'Feet' : SLOT_LABEL[slot];
@@ -94,6 +106,26 @@ export function BodyPartsPanel({ clay, act, onWorkOn, onClose }: {
             <g class="map-body" fill="none" stroke-linecap="round" stroke-linejoin="round">
               <path d="M110,52 L110,58 M78,66 L142,66 M78,66 L32,66 M142,66 L188,66 M92,124 L90,192 M128,124 L130,192" />
             </g>
+            <Spot id="rightArm">
+              <rect class="hit" x="34" y="42" width="44" height="34" />
+              <rect x="36" y="59" width="40" height="14" rx="7" />
+              <text x="56" y="53" text-anchor="middle">Arm</text>
+            </Spot>
+            <Spot id="leftArm">
+              <rect class="hit" x="142" y="42" width="44" height="34" />
+              <rect x="144" y="59" width="40" height="14" rx="7" />
+              <text x="164" y="53" text-anchor="middle">Arm</text>
+            </Spot>
+            <Spot id="rightLeg">
+              <rect class="hit" x="54" y="130" width="46" height="58" />
+              <rect x="83" y="130" width="15" height="58" rx="7.5" />
+              <text x="66" y="162" text-anchor="middle">Leg</text>
+            </Spot>
+            <Spot id="leftLeg">
+              <rect class="hit" x="120" y="130" width="46" height="58" />
+              <rect x="122" y="130" width="15" height="58" rx="7.5" />
+              <text x="154" y="162" text-anchor="middle">Leg</text>
+            </Spot>
             <Spot id="torso">
               <path d="M80,62 L140,62 L134,126 L86,126 Z" />
               <text x="110" y="98" text-anchor="middle">Torso</text>
@@ -166,11 +198,33 @@ export function BodyPartsPanel({ clay, act, onWorkOn, onClose }: {
               ))}
             </div>
           )}
-          {(isHand(slot) || isFoot(slot)) && (
+          {(isArm(slot) || isLeg(slot)) && (
+            <div class="part-choices" role="group" aria-label={isArm(slot) ? 'Arm' : 'Leg'}>
+              {(['lean', 'strong'] as const).map((s) => {
+                const leg = isLeg(slot);
+                const on = (leg ? legStyle : armStyle) === s;
+                return (
+                  <button key={s} class={`part-choice ${on ? 'on' : ''}`} aria-pressed={on} data-guide={`part-${leg ? 'leg' : 'arm'}-${s}`} onClick={() => (leg ? setLegStyle : setArmStyle)(s)}>
+                    <LimbStylePic leg={leg} strong={s === 'strong'} />
+                    <strong>{PART_STYLES[leg ? 'leg' : 'arm'][s].label}</strong>
+                    <span class="small muted">{PART_STYLES[leg ? 'leg' : 'arm'][s].hint}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          {slot !== 'head' && slot !== 'torso' ? (
             <label class="part-both">
               <input type="checkbox" checked={both} onChange={(e) => setBoth((e.target as HTMLInputElement).checked)} />
-              Both {isFoot(slot) ? 'feet' : 'hands'}, mirrored (keeps Mirror sculpting exact)
+              Both {isFoot(slot) ? 'feet' : isArm(slot) ? 'arms' : isLeg(slot) ? 'legs' : 'hands'}, mirrored (keeps Mirror sculpting exact)
             </label>
+          ) : null}
+          {(isArm(slot) || isLeg(slot)) && (
+            <p class="small muted">
+              {isArm(slot) ? 'From the shoulder to the wrist; the arms must be held out (a T-pose).' : 'From the hip to just above the ankle.'} Put
+              {isArm(slot) ? ' arms on before hands' : ' legs on before feet'}: the {isArm(slot) ? 'hands' : 'feet'} then fit the new {isArm(slot) ? 'wrists' : 'ankles'}.
+              A {isArm(slot) ? 'hand' : 'foot'} that is already on is narrowed to fit.
+            </p>
           )}
           {slot === 'torso' && <p class="small muted">The arms must be held out (a T-pose), as the Figure starts.</p>}
           {slot === 'head' && expressions.length > 0 && (

@@ -7,7 +7,7 @@ import type { Area } from '../core/area';
 import type { GuideSettings } from '../view/ProportionGuide';
 import type { BoneToolId, BrushSettings, PaintToolId } from '../view/Viewport';
 import { Handbook } from './Handbook';
-import { BlockingPic, ClothLayerPic, ClothTensionPic, FaceFrontPic, FaceSidePic, FoldPic, ExpressionPic, HandStylePic, HairStagesPic, HandStagesPic, FootStylePic, TorsoStylePic } from './Pictures';
+import { BlockingPic, ClothLayerPic, ClothTensionPic, FaceFrontPic, FaceSidePic, FoldPic, ExpressionPic, HandStylePic, HairStagesPic, HandStagesPic, FootStylePic, LimbStylePic, TorsoStylePic } from './Pictures';
 
 /* ==== Simple / Advanced =========================================================== */
 
@@ -823,11 +823,11 @@ export const GUIDES: Guide[] = [
     id: 'parts',
     kind: 'technique',
     title: 'A character from parts',
-    blurb: 'Put a ready-made head, hands, torso and feet on a figure, then work on each part on its own.',
+    blurb: 'Put a ready-made head, torso, arms, legs, hands and feet on a figure, then work on each part on its own.',
     steps: [
       figureStep,
       {
-        text: 'Game characters are often built from parts that fit one skeleton: a head, hands, a torso, feet. Each part starts from a good model in the right proportions.',
+        text: 'Game characters are often built from parts that fit one skeleton: a head, a torso, arms, legs, hands and feet. Each part starts from a good model in the right proportions. Work from the body outwards: hands and feet last, so they fit the wrists and ankles.',
         show: [],
         pic: () => <FaceFrontPic />,
       },
@@ -838,16 +838,28 @@ export const GUIDES: Guide[] = [
         done: (c) => c.newSteps.some((st) => st.cmd === 'part.add' && st.args.part === 'head'),
       },
       {
-        text: 'Now tap Left on the map (the character\'s left hand is on your right), pick a hand and Put on. Both hands go on, mirrored.',
-        show: ['map-left', 'part-put-on'],
-        pic: () => <HandStylePic />,
-        done: (c) => c.newSteps.some((st) => st.cmd === 'part.add' && st.args.part === 'hand'),
-      },
-      {
         text: 'Tap Torso on the map, pick Broad or Curvy torso and Put on. It is cut away at the neck, both shoulders and both hips, and the new one fits there.',
         show: ['map-torso', 'part-put-on'],
         pic: () => <TorsoStylePic />,
         done: (c) => c.newSteps.some((st) => st.cmd === 'part.add' && st.args.part === 'torso'),
+      },
+      {
+        text: 'Tap Arm on the map, pick Lean or Strong arm and Put on. An arm goes from the shoulder to the wrist: a shoulder cap, biceps in front, triceps behind, a narrow elbow.',
+        show: ['map-leftArm', 'part-put-on'],
+        pic: () => <LimbStylePic />,
+        done: (c) => c.newSteps.some((st) => st.cmd === 'part.add' && st.args.part === 'arm'),
+      },
+      {
+        text: 'Tap Leg on the map, pick Lean or Strong leg and Put on. A leg goes from the hip to just above the ankle: see the kneecap, and the calf lower on the inside than the outside.',
+        show: ['map-leftLeg', 'part-put-on'],
+        pic: () => <LimbStylePic leg />,
+        done: (c) => c.newSteps.some((st) => st.cmd === 'part.add' && st.args.part === 'leg'),
+      },
+      {
+        text: 'Now tap Left at the end of the arms (the character\'s left hand is on your right), pick a hand and Put on. Both hands go on, mirrored, and fit the new wrists.',
+        show: ['map-left', 'part-put-on'],
+        pic: () => <HandStylePic />,
+        done: (c) => c.newSteps.some((st) => st.cmd === 'part.add' && st.args.part === 'hand'),
       },
       {
         text: 'Tap Left down by the legs (a foot), pick Bare foot or Boot and Put on. Both feet go on, standing on the ground.',
@@ -856,7 +868,7 @@ export const GUIDES: Guide[] = [
         done: (c) => c.newSteps.some((st) => st.cmd === 'part.add' && st.args.part === 'foot'),
       },
       {
-        text: 'Look at the neck, wrists and hips: you can see where the parts meet. Tap Melt joins: the lines melt away and the character is one piece of clay.',
+        text: 'Look at the neck, shoulders, wrists and hips: you can see where the parts meet. Tap Melt joins: the lines melt away and the character is one piece of clay.',
         show: ['part-fuse'],
         done: (c) => c.newSteps.some((st) => st.cmd === 'part.fuse'),
       },

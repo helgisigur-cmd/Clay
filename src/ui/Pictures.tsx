@@ -441,6 +441,36 @@ export function FootStylePic({ boot = false }: { boot?: boolean }) {
 }
 
 /** A torso from the front: broad (wide shoulders and ribcage) or curvy (narrow waist, wider hips). */
+export function LimbStylePic({ leg = false, strong = false }: { leg?: boolean; strong?: boolean }) {
+  const label = `${strong ? 'A strong' : 'A lean'} ${leg ? 'leg: thigh, kneecap and a calf lower on the inside' : 'arm: shoulder cap, biceps, a narrow elbow, the forearm tapering to the wrist'}`;
+  if (leg) {
+    return (
+      <Pic label={label} w={60} h={100}>
+        <g fill="none" stroke={FORM} stroke-linecap="round" stroke-linejoin="round" stroke-width="2">
+          {strong ? (
+            <path d="M12,4 Q7,24 14,40 Q18,48 20,52 Q13,60 16,70 Q20,84 24,96 M48,4 Q53,22 44,38 Q40,46 42,50 Q49,60 46,70 Q40,82 36,96" />
+          ) : (
+            <path d="M14,4 Q11,24 16,40 Q19,48 21,52 Q16,60 18,70 Q21,84 25,96 M46,4 Q49,22 42,38 Q39,46 40,50 Q45,60 43,70 Q38,82 35,96" />
+          )}
+          <circle cx="30" cy="47" r="4" stroke={GUIDE} stroke-width="1.4" />
+        </g>
+      </Pic>
+    );
+  }
+  return (
+    <Pic label={label} w={100} h={50}>
+      <g fill="none" stroke={FORM} stroke-linecap="round" stroke-linejoin="round" stroke-width="2">
+        {strong ? (
+          <path d="M6,12 Q14,5 26,12 Q38,14 46,19 Q54,14 62,17 Q80,20 94,21 M6,38 Q20,41 30,36 Q40,34 46,31 Q56,35 64,32 Q80,30 94,29" />
+        ) : (
+          <path d="M6,14 Q16,10 26,15 Q38,17 46,20 Q54,17 62,19 Q80,21 94,22 M6,36 Q20,37 30,34 Q40,32 46,30 Q56,32 64,31 Q80,29 94,28" />
+        )}
+        <path d="M46,16 L46,34" stroke={GUIDE} stroke-width="1.2" stroke-dasharray="2 2" />
+      </g>
+    </Pic>
+  );
+}
+
 export function TorsoStylePic({ curvy = false }: { curvy?: boolean }) {
   return (
     <Pic label={curvy ? 'A curvy torso: narrower waist and wider hips' : 'A broad torso: wide shoulders and ribcage, narrow hips'} w={100} h={100}>

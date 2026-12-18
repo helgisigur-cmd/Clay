@@ -1260,18 +1260,20 @@ const list: CommandDef[] = [
     name: 'part.add',
     summary:
       'Put a ready-made body part on the figure where its own was: a head (style realistic or cartoon), hands ' +
-      '(style relaxed or open; side left, right or both), feet (style bare or boot; side left, right or both) or a torso ' +
-      '(style masculine or feminine). The old part is cut away at the neck, wrist, ankle, or (torso) at the neck, shoulders and hips. ' +
-      'Parts follow the classic proportions and become regions ("head", "left_hand", "right_hand", "left_foot", "right_foot", "torso") ' +
-      'for Close-up. A new head starts without expressions. A torso needs the arms held out (T-pose).',
-    usage: 'part.add("head", style="realistic")  part.add("hand", style="relaxed", side="both")  part.add("foot", style="boot")  part.add("torso", style="feminine")',
+      '(style relaxed or open; side left, right or both), feet (style bare or boot; side left, right or both), a torso ' +
+      '(style masculine or feminine), arms or legs (style lean or strong; side left, right or both). The old part is cut away at the ' +
+      'neck, wrist, ankle, or (torso) at the neck, shoulders and hips; an arm goes from the shoulder to the wrist, a leg from the hip ' +
+      'to just above the ankle. Parts follow the classic proportions and become regions ("head", "left_hand", "right_hand", ' +
+      '"left_foot", "right_foot", "torso", "left_arm", "right_arm", "left_leg", "right_leg") for Close-up. A new head starts without ' +
+      'expressions. A torso and arms need the arms held out (T-pose). Put arms and legs on before hands and feet: these then fit the new wrists and ankles.',
+    usage: 'part.add("head", style="realistic")  part.add("hand", style="relaxed", side="both")  part.add("foot", style="boot")  part.add("torso", style="feminine")  part.add("arm", style="strong")  part.add("leg", style="lean", side="left")',
     params: ['part', 'style', 'side'],
     run(clay, args) {
       const cmd = 'part.add';
       unknownKeys(cmd, args, ['part', 'style', 'side']);
       requireModel(clay, cmd);
       const part = args.part;
-      if (part !== 'head' && part !== 'hand' && part !== 'foot' && part !== 'torso') throw new CommandError(`${cmd}: "part" must be head, hand, foot or torso.`);
+      if (!['head', 'torso', 'arm', 'hand', 'leg', 'foot'].includes(String(part))) throw new CommandError(`${cmd}: "part" must be head, torso, arm, hand, leg or foot.`);
       const out: Record<string, unknown> = { part };
       if (args.style !== undefined) out.style = args.style;
       if ((part === 'head' || part === 'torso') && args.side !== undefined) throw new CommandError(`${cmd}: a ${part} has no side.`);
@@ -1310,6 +1312,8 @@ const list: CommandDef[] = [
           hand: Object.entries(PART_STYLES.hand).map(([style, t]) => ({ style, ...t })),
           foot: Object.entries(PART_STYLES.foot).map(([style, t]) => ({ style, ...t })),
           torso: Object.entries(PART_STYLES.torso).map(([style, t]) => ({ style, ...t })),
+          arm: Object.entries(PART_STYLES.arm).map(([style, t]) => ({ style, ...t })),
+          leg: Object.entries(PART_STYLES.leg).map(([style, t]) => ({ style, ...t })),
         },
       };
     },
@@ -1800,6 +1804,9 @@ export function stepLabel(step: Step): string {
       if (a.part === 'head') return `Put on ${a.style === 'cartoon' ? 'cartoon' : 'realistic'} head`;
       if (a.part === 'torso') return `Put on ${a.style === 'feminine' ? 'curvy' : 'broad'} torso`;
       const one = a.side === 'left' || a.side === 'right';
+      if (a.part === 'arm' || a.part === 'leg') {
+        return `Put on ${a.style === 'strong' ? 'strong' : 'lean'} ${one ? `${String(a.side)} ${String(a.part)}` : `${String(a.part)}s`}`;
+      }
       if (a.part === 'foot') return `Put on ${one ? `${String(a.side)} ` : ''}${a.style === 'boot' ? (one ? 'boot' : 'boots') : one ? 'foot' : 'feet'}`;
       return `Put on ${one ? `${String(a.side)} hand` : 'hands'}`;
     }

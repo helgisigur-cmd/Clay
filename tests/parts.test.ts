@@ -139,12 +139,16 @@ describe('body parts', { timeout: 60_000 }, () => {
     expect(() => clay.run('part.add', { part: 'head' })).toThrow(/figure with a neck/);
     expect(() => clay.run('part.add', { part: 'hand' })).toThrow(/Hands go on a figure/);
     const fig = figure();
-    expect(() => fig.run('part.add', { part: 'tail' })).toThrow(/head, hand, foot or torso/);
+    expect(() => fig.run('part.add', { part: 'tail' })).toThrow(/head, torso, arm, hand, leg or foot/);
     expect(() => fig.run('part.add', { part: 'torso', side: 'left' })).toThrow(/no side/);
     expect(() => fig.run('part.add', { part: 'foot', style: 'sandal' })).toThrow(/bare or boot/);
     expect(() => clay.run('part.add', { part: 'foot' })).toThrow(/Feet go on a figure/);
     expect(() => clay.run('part.add', { part: 'torso' })).toThrow(/A torso goes on a figure/);
     expect(() => fig.run('part.add', { part: 'head', style: 'anime' })).toThrow(/realistic or cartoon/);
+    expect(() => fig.run('part.add', { part: 'arm', style: 'huge' })).toThrow(/lean or strong/);
+    expect(() => fig.run('part.add', { part: 'leg', side: 'middle' })).toThrow(/left, right or both/);
+    expect(() => clay.run('part.add', { part: 'arm' })).toThrow(/Arms go on a figure/);
+    expect(() => clay.run('part.add', { part: 'leg' })).toThrow(/Legs go on a figure/);
   });
 
   it('puts on two feet that mirror each other, standing on the ground', () => {
@@ -197,6 +201,95 @@ describe('body parts', { timeout: 60_000 }, () => {
     for (let v = 0; v < T.length; v++) if (T[v]) sx += p[v * 3];
     expect(Math.abs(sx / regionSize(clay, 'torso'))).toBeLessThan(1e-4);
   }, 30_000);
+
+  it('puts on arms and legs that mirror each other, and hands and feet then fit their wrists and ankles', () => {
+    const clay = figure();
+    clay.run('part.add', { part: 'arm', style: 'strong' });
+    clay.run('part.add', { part: 'leg', style: 'lean' });
+    expect(openEdges(clay)).toBe(0);
+    const p = () => clay.model.mesh!.positions;
+    // Exactly mirrored: the same number of points, the same sum of x the other way round.
+    for (const [l, r] of [['left_arm', 'right_arm'], ['left_leg', 'right_leg']]) {
+      expect(regionSize(clay, l)).toBe(regionSize(clay, r));
+      expect(regionSize(clay, l)).toBeGreaterThan(2000);
+      const L = clay.model.regions.get(l)!, R = clay.model.regions.get(r)!;
+      let sl = 0, sr = 0;
+      for (let v = 0; v < L.length; v++) { if (L[v]) sl += p()[v * 3]; if (R[v]) sr += p()[v * 3]; }
+      expect(Math.abs(sl + sr) / regionSize(clay, l)).toBeLessThan(1e-5);
+    }
+    // How wide a region is round an axis, between two places along it.
+    const width = (region: string, axis: 0 | 1, from: number, to: number) => {
+      const M = clay.model.regions.get(region)!, q = p();
+      const pts: number[] = [];
+      for (let v = 0; v < M.length; v++) if (M[v] && q[v * 3 + axis] > from && q[v * 3 + axis] < to) pts.push(v);
+      const c = [0, 0, 0];
+      for (const v of pts) for (let k = 0; k < 3; k++) c[k] += q[v * 3 + k] / pts.length;
+      let r = 0;
+      for (const v of pts) {
+        const d = [0, 1, 2].filter((k) => k !== axis).map((k) => q[v * 3 + k] - c[k]);
+        r = Math.max(r, Math.hypot(d[0], d[1]));
+      }
+      return r;
+    };
+    // Slim at the wrist and ankle (the figure's own are much thicker), fuller at the upper arm and thigh.
+    const wrist = width('left_arm', 0, 0.68, 0.7), upper = width('left_arm', 0, 0.3, 0.32);
+    expect(wrist).toBeLessThan(0.036);
+    expect(upper).toBeGreaterThan(wrist * 1.3);
+    const ankle = width('left_leg', 1, 0.23, 0.25), thigh = width('left_leg', 1, 0.7, 0.72);
+    expect(ankle).toBeLessThan(0.045);
+    expect(thigh).toBeGreaterThan(ankle * 1.6);
+    // Hands and feet now take the slim wrists and ankles.
+    clay.run('part.add', { part: 'hand' });
+    clay.run('part.add', { part: 'foot' });
+    expect(openEdges(clay)).toBe(0);
+    expect(width('left_hand', 0, 0.705, 0.72)).toBeLessThan(0.038);
+    // Another arm replaces the first one; the hand beyond the wrist stays (its stub inside the forearm goes).
+    const beyond = () => {
+      const M = clay.model.regions.get('left_hand')!, q = p();
+      let n = 0;
+      for (let v = 0; v < M.length; v++) if (M[v] && q[v * 3] > 0.75) n++;
+      return n;
+    };
+    const hand = beyond();
+    clay.run('part.add', { part: 'arm', style: 'lean', side: 'left' });
+    expect(openEdges(clay)).toBe(0);
+    expect(beyond()).toBeGreaterThan(0.95 * hand);
+    expect(regionSize(clay, 'left_arm')).toBeGreaterThan(2000);
+    expect(regionSize(clay, 'left_arm')).toBeLessThan(regionSize(clay, 'right_arm') * 1.05);
+  }, 60_000);
+
+  it('puts a part on again in the same place, without bones', () => {
+    const clay = figure();
+    const reach = () => {
+      const q = clay.model.mesh!.positions, M = clay.model.regions.get('left_hand')!;
+      let x = 0;
+      for (let v = 0; v < M.length; v++) if (M[v]) x = Math.max(x, q[v * 3]);
+      return x;
+    };
+    clay.run('part.add', { part: 'hand' });
+    const first = reach();
+    clay.run('part.add', { part: 'hand', style: 'relaxed' });
+    expect(Math.abs(reach() - first)).toBeLessThan(0.002);
+  }, 60_000);
+
+  it('narrows a hand put on earlier to fit a new arm', () => {
+    const clay = figure();
+    clay.run('part.add', { part: 'hand' });
+    const H = clay.model.regions.get('left_hand')!;
+    const wristWidth = () => {
+      const q = clay.model.mesh!.positions, M = clay.model.regions.get('left_hand')!;
+      let r = 0, n = 0;
+      const c = [0, 0];
+      for (let v = 0; v < M.length; v++) if (M[v] && q[v * 3] > 0.725 && q[v * 3] < 0.735) { c[0] += q[v * 3 + 1]; c[1] += q[v * 3 + 2]; n++; }
+      for (let v = 0; v < M.length; v++) if (M[v] && q[v * 3] > 0.725 && q[v * 3] < 0.735) r = Math.max(r, Math.hypot(q[v * 3 + 1] - c[0] / n, q[v * 3 + 2] - c[1] / n));
+      return r;
+    };
+    expect(H.reduce((a, b) => a + b, 0)).toBeGreaterThan(1000);
+    const before = wristWidth();
+    clay.run('part.add', { part: 'arm', style: 'lean' });
+    expect(openEdges(clay)).toBe(0);
+    expect(wristWidth()).toBeLessThan(before * 0.8);
+  }, 60_000);
 
   it('exports a figure with new parts as a valid game file', async () => {
     const clay = figure();
@@ -251,6 +344,8 @@ describe('body parts', { timeout: 60_000 }, () => {
     const clay = figure();
     clay.run('part.add', { part: 'torso', style: 'feminine' });
     clay.run('part.add', { part: 'head', style: 'cartoon' });
+    clay.run('part.add', { part: 'arm', style: 'lean' });
+    clay.run('part.add', { part: 'leg', style: 'strong' });
     clay.run('part.add', { part: 'hand' });
     clay.run('part.add', { part: 'foot', style: 'boot' });
     clay.run('part.fuse');

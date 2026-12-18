@@ -714,12 +714,14 @@ button.on { border-color: var(--accent); color: var(--accent); }
 .body-map { width: 100%; max-width: 300px; align-self: center; background: var(--bg); border-radius: 12px; }
 .map-body path { stroke: #d9b48a; stroke-width: 10; opacity: 0.5; }
 .map-spot { cursor: pointer; }
-.map-spot circle, .map-spot path { fill: var(--panel-2); stroke: #d9b48a; stroke-width: 2; stroke-linejoin: round; }
+.map-spot circle, .map-spot path, .map-spot rect { fill: var(--panel-2); stroke: #d9b48a; stroke-width: 2; stroke-linejoin: round; }
 .map-spot text { fill: var(--text); font-size: 11px; }
-.map-spot.done circle, .map-spot.done path { fill: #2f4a35; stroke: var(--green); }
-.map-spot.on circle, .map-spot.on path { stroke: var(--accent); stroke-width: 3.5; }
+.map-spot.done circle, .map-spot.done path, .map-spot.done rect { fill: #2f4a35; stroke: var(--green); }
+.map-spot.on circle, .map-spot.on path, .map-spot.on rect { stroke: var(--accent); stroke-width: 3.5; }
 .map-spot:focus-visible { outline: none; }
-.map-spot:focus-visible circle, .map-spot:focus-visible path { stroke: var(--accent); stroke-dasharray: 3 2; }
+/* An invisible tap area over a spot and its label. */
+.map-spot rect.hit, .map-spot.on rect.hit, .map-spot.done rect.hit, .map-spot:focus-visible rect.hit { fill: transparent; stroke: none; }
+.map-spot:focus-visible circle, .map-spot:focus-visible path, .map-spot:focus-visible rect { stroke: var(--accent); stroke-dasharray: 3 2; }
 .map-note { text-align: center; }
 .part-h { margin: 2px 0 0; font-size: 15px; }
 .part-on { color: var(--green); font-weight: 400; font-size: 13px; }

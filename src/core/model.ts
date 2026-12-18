@@ -3,7 +3,7 @@ import { areaTriangles, isArea, regionWeights, spotWeights, type Area } from './
 import { buildBaseMesh } from './mesh/baseMeshes';
 import { FuseError, carryThroughFuse, fuseMesh } from './fuse';
 import {
-  PartError, appendPart, buildFoot, buildHand, buildHead, buildTorso, carryThroughCut, cutAway, footSlot, handSlot, headSlot, isFootStyle, isHandSide,
+  PartError, appendPart, endSlotAt, slotAnchors, buildFoot, buildHand, buildHead, buildLimb, buildTorso, isLimbStyle, limbSlot, mirrorLimbSlot, type LimbSlot, carryThroughCut, cutAway, footSlot, handSlot, headSlot, isFootStyle, isHandSide,
   isHandStyle, isHeadStyle, isPartKind, isTorsoStyle, mirrorSlot, torsoSlot, PART_REGIONS, TORSO_SHARE, type HandSlot, type HeadSlot, type TorsoSlot,
 } from './parts';
 import type { RawMesh } from './mesh/baseMeshes';
@@ -62,9 +62,15 @@ interface ModelState {
   expressions: Expression[];
   /** While an expression is sculpted: its name, the neutral positions and the Reset-area shape to put back. */
   editing: { name: string; neutral: Float32Array; base: Float32Array } | null;
+  /**
+   * Where parts were put on ("left_wrist", "left_ankle", "left_shoulder", "left_hip" …: the middle
+   * of the cut and the limb's direction), so the next part there goes on in the same place
+   * however the shape around it has changed. Used when the model has no human bones.
+   */
+  anchors: Map<string, [Vec3, Vec3]>;
 }
 
-const EMPTY: ModelState = { shape: null, size: null, detail: 'low', mesh: null, rig: null, regions: new Map(), expressions: [], editing: null };
+const EMPTY: ModelState = { shape: null, size: null, detail: 'low', mesh: null, rig: null, regions: new Map(), expressions: [], editing: null, anchors: new Map() };
 
 /** Steps that may happen while an expression is being sculpted. */
 const WHILE_EDITING = new Set(['new', 'sculpt', 'sculpt.region', 'paint.brush', 'paint.soften', 'paint.fill', 'paint.all', 'paint.wear', 'paint.region', 'paint.swap', 'expression.done']);
@@ -103,7 +109,7 @@ export class Engine {
         // New shapes start painted with their material (built-in recipe, so replays match).
         const material = SHAPES[shape].material;
         paintAll(mesh, { preset: material, recipe: PRESETS[material] });
-        this.state = { shape, size, detail: 'low', mesh, rig: null, regions: new Map(), expressions: [], editing: null };
+        this.state = { shape, size, detail: 'low', mesh, rig: null, regions: new Map(), expressions: [], editing: null, anchors: new Map() };
         return { kind: 'model', model: before, bytes: before.mesh?.byteSize ?? 0 };
       }
       case 'detail': {
@@ -161,7 +167,8 @@ export class Engine {
             rig.joints[i + 2] += by[2];
           }
         }
-        this.state = { ...before, mesh: new SculptMesh(raw), rig };
+        const anchors = new Map([...before.anchors].map(([key, [at, dir]]) => [key, [[at[0] + by[0], at[1] + by[1], at[2] + by[2]] as Vec3, dir] as [Vec3, Vec3]]));
+        this.state = { ...before, mesh: new SculptMesh(raw), rig, anchors };
         return { kind: 'model', model: before, bytes: before.mesh?.byteSize ?? 0 };
       }
       case 'detail.local': {
@@ -449,9 +456,12 @@ export class Engine {
     const mesh = this.requireMesh('part');
     const before = this.state;
     const kind = args.part;
-    if (!isPartKind(kind)) throw new StepError('part: "part" must be head, hand, foot or torso.');
-    type Slot = HeadSlot | HandSlot | TorsoSlot;
+    if (!isPartKind(kind)) throw new StepError('part: "part" must be head, torso, arm, hand, leg or foot.');
+    type Slot = HeadSlot | HandSlot | TorsoSlot | LimbSlot;
     const jobs: { slot: Slot; build: (raw: RawMesh, slot: Slot) => RawMesh; region: string; share?: number }[] = [];
+    // Without human bones, a part goes where the last one there went (the shape alone can mislead).
+    const anchors = before.rig?.template === 'human' ? new Map<string, [Vec3, Vec3]>() : before.anchors;
+    const placed = new Map(before.anchors);
     try {
       if (kind === 'head' || kind === 'torso') {
         if (args.side !== undefined) throw new StepError(`part: a ${kind} has no "side".`);
@@ -464,8 +474,23 @@ export class Engine {
       } else if (kind === 'torso') {
         const style = args.style ?? 'masculine';
         if (!isTorsoStyle(style)) throw new StepError('part: a torso\'s "style" is masculine or feminine.');
-        const slot = torsoSlot(mesh, before.rig);
+        const slot = torsoSlot(mesh, before.rig, anchors);
         jobs.push({ slot, build: (raw, at) => buildTorso(raw, at as TorsoSlot, style), region: PART_REGIONS.torso, share: TORSO_SHARE });
+      } else if (kind === 'arm' || kind === 'leg') {
+        const style = args.style ?? 'lean';
+        if (!isLimbStyle(style)) throw new StepError(`part: ${kind === 'arm' ? 'an arm' : 'a leg'}'s "style" is lean or strong.`);
+        const side = args.side ?? 'both';
+        if (!isHandSide(side)) throw new StepError('part: "side" is left, right or both.');
+        const left = side !== 'right' ? limbSlot(mesh, before.rig, kind, 'left', anchors) : null;
+        const right = side === 'right' ? limbSlot(mesh, before.rig, kind, 'right', anchors) : side === 'both' ? mirrorLimbSlot(left!) : null;
+        for (const slot of [left, right]) {
+          if (!slot) continue;
+          const region = kind === 'arm'
+            ? slot.side === 'left' ? PART_REGIONS.leftArm : PART_REGIONS.rightArm
+            : slot.side === 'left' ? PART_REGIONS.leftLeg : PART_REGIONS.rightLeg;
+          // Never take whole pieces: the hand or foot beyond the limb stays.
+          jobs.push({ slot, build: (raw, at) => buildLimb(raw, at as LimbSlot, style), region, share: 1 });
+        }
       } else {
         const foot = kind === 'foot';
         const style = args.style ?? (foot ? 'bare' : 'relaxed');
@@ -473,9 +498,13 @@ export class Engine {
         if (!foot && !isHandStyle(style)) throw new StepError('part: a hand\'s "style" is relaxed or open.');
         const side = args.side ?? 'both';
         if (!isHandSide(side)) throw new StepError('part: "side" is left, right or both.');
-        const find = foot ? footSlot : handSlot;
-        const left = side !== 'right' ? find(mesh, before.rig, 'left') : null;
-        const right = side === 'right' ? find(mesh, before.rig, 'right') : side === 'both' ? mirrorSlot(left!) : null;
+        const find = (at: 'left' | 'right') => {
+          const anchor = anchors.get(`${at}_${foot ? 'ankle' : 'wrist'}`);
+          if (anchor) return endSlotAt(mesh, foot ? 'foot' : 'hand', anchor[0], anchor[1], at);
+          return (foot ? footSlot : handSlot)(mesh, before.rig, at);
+        };
+        const left = side !== 'right' ? find('left') : null;
+        const right = side === 'right' ? find('right') : side === 'both' ? mirrorSlot(left!) : null;
         for (const slot of [left, right]) {
           if (!slot) continue;
           if (foot) {
@@ -515,11 +544,12 @@ export class Engine {
       const mask = new Uint8Array(total);
       mask.fill(1, kept);
       regions.set(job.region, mask);
+      for (const [key, anchor] of slotAnchors(job.slot)) placed.set(key, anchor);
     }
     const next = new SculptMesh(raw);
     let rig = before.rig;
     if (rig?.weights) rig = { ...rig, weights: autoSkin(next, rig) };
-    this.state = { ...before, mesh: next, rig, regions, expressions };
+    this.state = { ...before, mesh: next, rig, regions, expressions, anchors: placed };
     return { kind: 'model', model: before, bytes: (before.mesh?.byteSize ?? 0) + next.byteSize };
   }
 

@@ -21,9 +21,9 @@ import type { Vec3 } from './types';
 
 export const PART_FORMAT = 'clay-part';
 
-/** What can be kept in the library: the body parts, and noses (kept as a shape on the face, see nose.ts). */
-export type LibraryKind = PartKind | 'nose';
-export const isLibraryKind = (v: unknown): v is LibraryKind => v === 'nose' || isPartKind(v);
+/** What can be kept in the library: the body parts, and noses and ears (kept as a shape on the head, see features.ts). */
+export type LibraryKind = PartKind | 'nose' | 'ear';
+export const isLibraryKind = (v: unknown): v is LibraryKind => v === 'nose' || v === 'ear' || isPartKind(v);
 
 export interface SavedPart {
   format: typeof PART_FORMAT;

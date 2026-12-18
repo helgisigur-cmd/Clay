@@ -55,7 +55,7 @@ export function Handbook() {
           <li><strong>Eyes sit in sockets.</strong> Carve the socket, then add the eyeball, then a Ridge for the brow above it.</li>
           <li><strong>Cartoon faces</strong> bend the rules on purpose: big forehead, big low eyes, small nose and mouth. Pick a style and keep it for all your characters.</li>
         </ul>
-        <p class="small"><strong>In Clay:</strong> Proportions… shows these lines and blue shapes on your model. Carve sockets, Add clay for the nose, Pinch the bridge, Crease the mouth, Puff the lips, Ridge the brow. Lesson: <em>A face in proportion</em>. Or start from a ready-made head in these proportions: <em>Body parts…</em> (lesson: <em>A character from parts</em>). A nose you are happy with can be saved under <em>Your noses</em> (tap the nose on the map) and swapped onto another face: it goes in with its bottom where the old nose's was, sized to the new head.</p>
+        <p class="small"><strong>In Clay:</strong> Proportions… shows these lines and blue shapes on your model. Carve sockets, Add clay for the nose, Pinch the bridge, Crease the mouth, Puff the lips, Ridge the brow. Lesson: <em>A face in proportion</em>. Or start from a ready-made head in these proportions: <em>Body parts…</em> (lesson: <em>A character from parts</em>). A nose you are happy with can be saved under <em>Your noses</em> (tap the nose on the map) and swapped onto another face: it goes in with its bottom where the old nose's was, sized to the new head. Ears work the same way, seen from the side (tap an ear beside the map's head): a saved ear takes the old ear's place, centred where it was, and the right one is mirrored.</p>
       </Section>
 
       <Section title="3. Bodies">

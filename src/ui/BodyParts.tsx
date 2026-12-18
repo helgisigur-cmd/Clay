@@ -2,7 +2,7 @@ import type { ComponentChildren } from 'preact';
 import { useState } from 'preact/hooks';
 import type { Clay, ScreenshotView } from '../core/clay';
 import { PART_FILE_EXTENSION, parsePartFile, partFileText, type LibraryKind } from '../core/library';
-import { NOSE_REGION, noseBox } from '../core/nose';
+import { EAR_REGIONS, NOSE_REGION, featureBox } from '../core/features';
 import {
   PART_REGIONS, PART_STYLES, type FootStyle, type HandSide, type HandStyle, type HeadStyle, type LimbStyle, type TorsoStyle,
 } from '../core/parts';
@@ -11,29 +11,32 @@ import { deliverFile, pickTextFile } from './files';
 import { FaceFrontPic, FootStylePic, HandStylePic, LimbStylePic, TorsoStylePic } from './Pictures';
 
 type Act = (fn: () => unknown, success?: string) => void;
-type Slot = 'head' | 'nose' | 'torso' | 'left' | 'right' | 'leftFoot' | 'rightFoot' | 'leftArm' | 'rightArm' | 'leftLeg' | 'rightLeg';
+type Slot = 'head' | 'nose' | 'leftEar' | 'rightEar' | 'torso' | 'left' | 'right' | 'leftFoot' | 'rightFoot' | 'leftArm' | 'rightArm' | 'leftLeg' | 'rightLeg';
 
 const SLOT_LABEL: Record<Slot, string> = {
-  head: 'Head', nose: 'Nose', torso: 'Torso', left: 'Left hand', right: 'Right hand', leftFoot: 'Left foot', rightFoot: 'Right foot',
+  head: 'Head', nose: 'Nose', leftEar: 'Left ear', rightEar: 'Right ear', torso: 'Torso', left: 'Left hand', right: 'Right hand', leftFoot: 'Left foot', rightFoot: 'Right foot',
   leftArm: 'Left arm', rightArm: 'Right arm', leftLeg: 'Left leg', rightLeg: 'Right leg',
 };
 const isArm = (s: Slot): s is 'leftArm' | 'rightArm' => s === 'leftArm' || s === 'rightArm';
 const isLeg = (s: Slot): s is 'leftLeg' | 'rightLeg' => s === 'leftLeg' || s === 'rightLeg';
-const isLeftSide = (s: Slot) => s === 'left' || s === 'leftFoot' || s === 'leftArm' || s === 'leftLeg';
+const isLeftSide = (s: Slot) => s === 'left' || s === 'leftFoot' || s === 'leftArm' || s === 'leftLeg' || s === 'leftEar';
+const isEar = (s: Slot): s is 'leftEar' | 'rightEar' => s === 'leftEar' || s === 'rightEar';
+/** Slots that only take saved shapes (no ready-made ones): the nose and the ears. */
+const onlyMine = (s: Slot) => s === 'nose' || isEar(s);
 const isFoot = (s: Slot): s is 'leftFoot' | 'rightFoot' => s === 'leftFoot' || s === 'rightFoot';
 const isHand = (s: Slot): s is 'left' | 'right' => s === 'left' || s === 'right';
 const kindOf = (s: Slot): LibraryKind =>
-  s === 'nose' ? 'nose' : s === 'head' ? 'head' : s === 'torso' ? 'torso' : isHand(s) ? 'hand' : isFoot(s) ? 'foot' : isArm(s) ? 'arm' : 'leg';
+  s === 'nose' ? 'nose' : isEar(s) ? 'ear' : s === 'head' ? 'head' : s === 'torso' ? 'torso' : isHand(s) ? 'hand' : isFoot(s) ? 'foot' : isArm(s) ? 'arm' : 'leg';
 const slotFor = (k: LibraryKind): Slot =>
-  k === 'nose' ? 'nose' : k === 'head' ? 'head' : k === 'torso' ? 'torso' : k === 'hand' ? 'left' : k === 'foot' ? 'leftFoot' : k === 'arm' ? 'leftArm' : 'leftLeg';
+  k === 'nose' ? 'nose' : k === 'ear' ? 'leftEar' : k === 'head' ? 'head' : k === 'torso' ? 'torso' : k === 'hand' ? 'left' : k === 'foot' ? 'leftFoot' : k === 'arm' ? 'leftArm' : 'leftLeg';
 const KIND_WORD: Record<LibraryKind, [string, string]> = {
-  head: ['head', 'heads'], nose: ['nose', 'noses'], torso: ['torso', 'torsos'], hand: ['hand', 'hands'], foot: ['foot', 'feet'], arm: ['arm', 'arms'], leg: ['leg', 'legs'],
+  head: ['head', 'heads'], nose: ['nose', 'noses'], ear: ['ear', 'ears'], torso: ['torso', 'torsos'], hand: ['hand', 'hands'], foot: ['foot', 'feet'], arm: ['arm', 'arms'], leg: ['leg', 'legs'],
 };
 /** Parts with no side. */
 const sideless = (k: LibraryKind) => k === 'head' || k === 'torso' || k === 'nose';
-const regionOf = (s: Slot): string => (s === 'nose' ? NOSE_REGION : PART_REGIONS[s]);
+const regionOf = (s: Slot): string => (s === 'nose' ? NOSE_REGION : s === 'leftEar' ? EAR_REGIONS.left : s === 'rightEar' ? EAR_REGIONS.right : PART_REGIONS[s]);
 /** The side a part's picture is taken from: the face from the front, a hand from above, a foot from its side. */
-const PICTURE_VIEW: Record<LibraryKind, ScreenshotView> = { head: 'three_quarter', nose: 'three_quarter', torso: 'front', hand: 'top', foot: 'left', arm: 'front', leg: 'front' };
+const PICTURE_VIEW: Record<LibraryKind, ScreenshotView> = { head: 'three_quarter', nose: 'three_quarter', ear: 'left', torso: 'front', hand: 'top', foot: 'left', arm: 'front', leg: 'front' };
 
 /**
  * The character map: the figure's skeleton with places for ready-made parts.
@@ -57,7 +60,7 @@ export function BodyPartsPanel({ clay, act, onWorkOn, onClose }: {
   const [legStyle, setLegStyle] = useState<LimbStyle>('lean');
   const [both, setBoth] = useState(true);
   const [melting, setMelting] = useState(false);
-  /** A nose takes a moment to go on: the button says so meanwhile. */
+  /** A nose or ears take a moment to go on: the button says so meanwhile. */
   const [placing, setPlacing] = useState(false);
   /** A saved part picked instead of a ready-made one. */
   const [chosen, setChosen] = useState<string | null>(null);
@@ -87,17 +90,21 @@ export function BodyPartsPanel({ clay, act, onWorkOn, onClose }: {
   };
 
   const putOn = () => {
-    if (picked?.kind === 'nose') {
-      const name = picked.name;
+    if (picked?.kind === 'nose' || picked?.kind === 'ear') {
+      const name = picked.name, ear = picked.kind === 'ear';
+      const side: HandSide | undefined = ear ? (both ? 'both' : isLeftSide(slot) ? 'left' : 'right') : undefined;
       setPlacing(true);
       setTimeout(() => {
-        act(() => clay.run('part.add', { saved: name }), `${name} on. Tap Work on it to shape it close up, or sculpt the nostrils.`);
+        act(
+          () => clay.run('part.add', { saved: name, ...(side ? { side } : {}) }),
+          ear ? `${name} on. Tap Work on it to shape it close up, or carve the space behind it.` : `${name} on. Tap Work on it to shape it close up, or sculpt the nostrils.`,
+        );
         setPlacing(false);
       }, 60);
     } else if (picked) {
       const side: HandSide | undefined = sideless(kind) ? undefined : both ? 'both' : isLeftSide(slot) ? 'left' : 'right';
       act(() => clay.run('part.add', { saved: picked.name, ...(side ? { side } : {}) }), `${picked.name} on. Tap Melt joins when all your parts are on.`);
-    } else if (slot === 'nose') {
+    } else if (onlyMine(slot)) {
       return;
     } else if (slot === 'head') {
       act(() => clay.run('part.add', { part: 'head', style: headStyle }), `${PART_STYLES.head[headStyle].label} on. Tap Work on it to sculpt it close up.`);
@@ -131,15 +138,17 @@ export function BodyPartsPanel({ clay, act, onWorkOn, onClose }: {
     act(() => {
       clay.run('part.save', { part: kind, name, ...(sideless(kind) ? {} : { side }) });
       ok = true;
-    }, `Saved "${name}" to your parts. It can go on any ${kind === 'nose' ? 'head' : 'figure'} now.`);
+    }, `Saved "${name}" to your parts. It can go on any ${kind === 'nose' || kind === 'ear' ? 'head' : 'figure'} now.`);
     if (!ok) return;
     setNaming(null);
     setChosen(name);
     bump();
-    // A picture for its card: the part close up, if it is a region (a nose: the middle of the face).
-    const box = kind === 'nose' && mesh ? noseBox(mesh, clay.model.rig, regions.get(PART_REGIONS.head) ?? null) : regions.has(region) ? clay.areaInfo({ region }).box : null;
+    // A picture for its card: the part close up, if it is a region (a nose: the middle of the face; an ear: its side of the head).
+    const box = (kind === 'nose' || kind === 'ear') && mesh
+      ? featureBox(mesh, clay.model.rig, regions.get(PART_REGIONS.head) ?? null, kind, side)
+      : regions.has(region) ? clay.areaInfo({ region }).box : null;
     if (clay.view && box) {
-      const view = kind === 'foot' && !isLeftSide(slot) ? 'right' : PICTURE_VIEW[kind];
+      const view = (kind === 'foot' || kind === 'ear') && !isLeftSide(slot) ? 'right' : PICTURE_VIEW[kind];
       clay.view.screenshot(view, 192, box).then((picture) => {
         const entry = clay.library.get(name);
         if (entry) clay.library.put({ ...entry, picture });
@@ -236,6 +245,14 @@ export function BodyPartsPanel({ clay, act, onWorkOn, onClose }: {
             <Spot id="nose">
               <rect class="hit" x="100" y="33" width="20" height="16" />
               <path d="M110,34 L115,43 L105,43 Z" />
+            </Spot>
+            <Spot id="rightEar">
+              <rect class="hit" x="78" y="22" width="15" height="22" />
+              <ellipse cx="88" cy="33" rx="3.5" ry="7" />
+            </Spot>
+            <Spot id="leftEar">
+              <rect class="hit" x="127" y="22" width="15" height="22" />
+              <ellipse cx="132" cy="33" rx="3.5" ry="7" />
             </Spot>
             <Spot id="right">
               <circle cx="22" cy="66" r="14" />
@@ -338,7 +355,9 @@ export function BodyPartsPanel({ clay, act, onWorkOn, onClose }: {
               <p class="small muted">
                 {kind === 'nose'
                   ? 'None yet. Sculpt a nose on a face you like, then save it here: it can go on any head, in the same place on the face, sized to fit.'
-                  : `None yet. Sculpt a ${one} you like, then save it here: it can go on any figure, sized to fit, and mirrored for the other side.`}
+                  : kind === 'ear'
+                    ? 'None yet. Sculpt an ear on a head you like, then save it here: it can go on any head, where its old ear was, sized to fit, and mirrored for the other side.'
+                    : `None yet. Sculpt a ${one} you like, then save it here: it can go on any figure, sized to fit, and mirrored for the other side.`}
               </p>
             )}
             {picked && (
@@ -372,7 +391,7 @@ export function BodyPartsPanel({ clay, act, onWorkOn, onClose }: {
           {!sideless(kind) ? (
             <label class="part-both">
               <input type="checkbox" checked={both} onChange={(e) => setBoth((e.target as HTMLInputElement).checked)} />
-              Both {isFoot(slot) ? 'feet' : isArm(slot) ? 'arms' : isLeg(slot) ? 'legs' : 'hands'}, mirrored (keeps Mirror sculpting exact)
+              Both {isFoot(slot) ? 'feet' : isArm(slot) ? 'arms' : isLeg(slot) ? 'legs' : isEar(slot) ? 'ears' : 'hands'}, mirrored (keeps Mirror sculpting exact)
             </label>
           ) : null}
           {(isArm(slot) || isLeg(slot)) && (
@@ -390,6 +409,13 @@ export function BodyPartsPanel({ clay, act, onWorkOn, onClose }: {
               What is hidden under the tip is not kept: sculpt the nostrils after.
             </p>
           )}
+          {isEar(slot) && (
+            <p class="small muted">
+              An ear is kept as its shape on the side of the head, seen from the side, without paint. Put on, it takes the place of
+              the head's own ear, where its middle was (on a head without ears: where it was on its own head), sized to the head;
+              the rest of the head stays. The gap behind the ear is not kept: carve it after, close up.
+            </p>
+          )}
           {slot === 'head' && expressions.length > 0 && !picked?.expressions.length && (
             <p class="small warn">Your expressions belong to the old face, so a new head starts without them (Undo brings them back).</p>
           )}
@@ -397,8 +423,8 @@ export function BodyPartsPanel({ clay, act, onWorkOn, onClose }: {
             <p class="small muted">This head brings its own expressions: {picked.expressions.join(', ')}.</p>
           )}
           <div class="part-actions">
-            <button class="primary-btn" data-guide="part-put-on" disabled={placing || (slot === 'nose' && !picked)} onClick={putOn}>
-              {placing ? 'Putting on… (a moment)' : picked ? `Put on ${picked.name}` : slot === 'nose' ? 'Pick a nose to put on' : has(slot) ? 'Put on again (start over)' : 'Put on'}
+            <button class="primary-btn" data-guide="part-put-on" disabled={placing || (onlyMine(slot) && !picked)} onClick={putOn}>
+              {placing ? 'Putting on… (a moment)' : picked ? `Put on ${picked.name}` : onlyMine(slot) ? `Pick ${slot === 'nose' ? 'a nose' : 'an ear'} to put on` : has(slot) ? 'Put on again (start over)' : 'Put on'}
             </button>
             <button data-guide="part-work-on" disabled={!has(slot)} onClick={() => onWorkOn(region)}>Work on it</button>
           </div>
@@ -423,6 +449,7 @@ export function BodyPartsPanel({ clay, act, onWorkOn, onClose }: {
               <li><strong>Each part becomes a region</strong> (head, torso, left hand, left foot …), so Close-up, Paint and Parts can pick it.</li>
               <li><strong>Your own parts</strong> are kept as they sit in their place (from the chin, the wrist, the hip …) and in its size, so on another figure they land in the same place and grow or shrink with it. Where they join, they are fitted to the new body; melt the joins after. They keep their paint, and a head its expressions.</li>
               <li><strong>A nose</strong> is kept as its shape: how far it stands out from the face around it, measured in head sizes. On another head it lands in the same spot and the face there takes its shape, fading out towards the cheeks, eyes and mouth.</li>
+              <li><strong>An ear</strong> is kept the same way, seen from the side: how far it stands out from the head around it. On another head it takes the old ear's place, centred where the old one was, and a right ear is the left one mirrored.</li>
               <li><strong>Your parts stay on this device.</strong> To move one to another device, use Save as file there and Add from file here. A project with a saved part on it opens anywhere, with or without your parts.</li>
             </ul>
           </details>

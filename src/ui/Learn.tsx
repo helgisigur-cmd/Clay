@@ -888,7 +888,7 @@ export const GUIDES: Guide[] = [
     id: 'my-parts',
     kind: 'technique',
     title: 'Your own parts',
-    blurb: 'Save a head (or a nose, a hand, a boot …) you sculpted, and put it on another character.',
+    blurb: 'Save a head (or a nose, ears, a hand, a boot …) you sculpted, and put it on another character.',
     steps: [
       figureStep,
       {
@@ -923,6 +923,11 @@ export const GUIDES: Guide[] = [
         done: (c) => c.clay.library.list().some((e) => e.kind === 'nose'),
       },
       {
+        text: 'Ears as well: tap the ear on the right of the map\'s head (the character\'s left ear), then Save this ear to your parts…, name it and tap Save.',
+        show: ['map-leftEar', 'part-save', 'part-save-ok'],
+        done: (c) => c.clay.library.list().some((e) => e.kind === 'ear'),
+      },
+      {
         text: 'Try it on another face: tap Head on the map, pick the Cartoon head and tap Put on.',
         show: ['map-head', 'part-head-cartoon', 'part-put-on'],
         done: (c) => c.newSteps.some((st) => st.cmd === 'part.add' && st.args.part === 'head' && st.args.style === 'cartoon'),
@@ -931,6 +936,11 @@ export const GUIDES: Guide[] = [
         text: 'Now tap the nose on the map, pick your nose and tap Put on. The cartoon nose goes and yours takes its place, sized to this head, with its bottom where the old one\'s was.',
         show: ['map-nose', 'my-parts', 'part-put-on'],
         done: (c) => c.newSteps.some((st) => st.cmd === 'part.add' && (st.args.saved as { kind?: string } | undefined)?.kind === 'nose'),
+      },
+      {
+        text: 'And the ears: tap an ear on the map, pick your ear and tap Put on. With Both ears ticked, the cartoon ears go and yours take their place, the right one mirrored.',
+        show: ['map-leftEar', 'my-parts', 'part-put-on'],
+        done: (c) => c.newSteps.some((st) => st.cmd === 'part.add' && (st.args.saved as { kind?: string } | undefined)?.kind === 'ear'),
       },
       {
         text: 'Melt the joins when all your parts are on. A saved hand, foot, arm or leg goes on both sides, mirrored. To take a part to another device, pick it and tap Save as file; there, tap Add from file….',

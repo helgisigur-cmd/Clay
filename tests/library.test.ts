@@ -7,7 +7,7 @@ import { MemoryLibrary, PartFileError, parsePartFile, partFileText } from '../sr
 import { parseProject, serializeProject } from '../src/core/project';
 import { SHAPES } from '../src/core/shapes';
 import { headFrame } from '../src/core/proportions';
-import { readNose } from '../src/core/nose';
+import { readFeature, readNose, unpackFeature } from '../src/core/features';
 
 function figure(library = new MemoryLibrary(), size?: number[]): Clay {
   const clay = new Clay();
@@ -319,5 +319,118 @@ describe('noses in the library', { timeout: 120_000 }, () => {
     broken.data = broken.data.slice(0, 100);
     lib.put(parsePartFile(JSON.stringify({ ...broken, name: 'Broken' })));
     expect(() => a.run('part.add', { saved: 'Broken' })).toThrow(/damaged/);
+  });
+});
+
+describe('ears in the library', { timeout: 120_000 }, () => {
+  /**
+   * The ear's height above the side of the head, at its highest, in head heights (a right ear is read mirrored):
+   * behind the cheek (u from -0.17 head depths) and between the jaw and the brow (v 0.19 to 0.73 head heights).
+   */
+  const peak = (c: Clay, side: 'left' | 'right' = 'left') => {
+    const g = readFeature(c.model.mesh!, c.model.rig, c.model.regions.get('head') ?? null, 'ear', side);
+    let most = 0;
+    for (let j = 18; j <= 126; j++) for (let i = 56; i <= 164; i++) { const r = g.relief[j * g.nu + i]; if (r > most) most = r; }
+    return most;
+  };
+  /** How much the ear stands out there in all (the sum of its heights). */
+  const bulk = (c: Clay, side: 'left' | 'right' = 'left') => {
+    const g = readFeature(c.model.mesh!, c.model.rig, c.model.regions.get('head') ?? null, 'ear', side);
+    let sum = 0;
+    for (let j = 18; j <= 126; j++) for (let i = 56; i <= 164; i++) { const r = g.relief[j * g.nu + i]; if (r > 0) sum += r; }
+    return sum;
+  };
+  /** Points well in front of the ears (the face), in order. */
+  const face = (c: Clay, z: number) => {
+    const m = c.model.mesh!, out: number[] = [];
+    for (let v = 0; v < m.vertexCount; v++) if (m.positions[v * 3 + 2] > z) out.push(m.positions[v * 3], m.positions[v * 3 + 1], m.positions[v * 3 + 2]);
+    return out;
+  };
+
+  it('swaps cartoon ears onto a realistic head: both sides, mirrored, closed, the face as it was', () => {
+    const lib = new MemoryLibrary();
+    const a = figure(lib);
+    a.run('part.add', { part: 'head', style: 'cartoon' });
+    expect(a.run('part.save', { part: 'ear', name: 'Jug' })).toMatchObject({ part: 'ear', expressions: [] });
+    expect(lib.get('Jug')!.kind).toBe('ear');
+    // A right ear is kept as a left one: the same, on a head that is the same both sides.
+    a.run('part.save', { part: 'ear', side: 'right', name: 'Jug right' });
+    const l = unpackFeature(lib.get('Jug')!.data, 'ear').relief, r = unpackFeature(lib.get('Jug right')!.data, 'ear').relief;
+    let most = 0;
+    l.forEach((x, i) => { if (!Number.isNaN(x) && !Number.isNaN(r[i])) most = Math.max(most, Math.abs(x - r[i])); });
+    expect(most).toBeLessThan(0.003);
+
+    const b = figure(lib);
+    b.run('part.add', { part: 'head', style: 'realistic' });
+    const f0 = headFrame(b.model.mesh!, b.model.rig);
+    const front = f0.z + 0.3 * (f0.front - f0.back);
+    const before = face(b, front);
+    const small = bulk(b);
+    const out = b.run('part.add', { saved: 'Jug' }) as { parts: string[] };
+    expect(out.parts).toEqual(expect.arrayContaining(['left_ear', 'right_ear']));
+    expect(openEdges(b)).toBe(0);
+    expect(face(b, front)).toEqual(before);
+    // Big like the saved ones (the cartoon ears are about twice the realistic ones), the same on both sides.
+    expect(bulk(b)).toBeGreaterThan(small * 1.4);
+    expect(Math.abs(bulk(b) - bulk(a))).toBeLessThan(0.25 * bulk(a));
+    expect(Math.abs(peak(b) - peak(a))).toBeLessThan(0.2 * peak(a));
+    expect(peak(b, 'right')).toBeCloseTo(peak(b, 'left'), 2);
+    // On the sides of the head, between the jaw and the brow, mirrored.
+    const f = headFrame(b.model.mesh!, b.model.rig), H = f.crown - f.chin;
+    const L = box(regionPoints(b, 'left_ear').p), R = box(regionPoints(b, 'right_ear').p);
+    expect(L.min[0] - f.x).toBeGreaterThan(0.25 * f.width);
+    expect(f.x - R.max[0]).toBeGreaterThan(0.25 * f.width);
+    expect((L.min[1] - f.chin) / H).toBeGreaterThan(0.15);
+    expect((L.max[1] - f.chin) / H).toBeLessThan(0.8);
+    expect(L.max[0] - f.x).toBeCloseTo(f.x - R.min[0], 2);
+    expect(L.min[1]).toBeCloseTo(R.min[1], 2);
+
+    // In the project, undoable, and it replays the same without the library.
+    const copy = new Clay();
+    copy.replaceProject(parseProject(serializeProject(b.project)));
+    expect(Array.from(copy.model.mesh!.positions)).toEqual(Array.from(b.model.mesh!.positions));
+    b.run('undo');
+    expect(b.model.regions.has('left_ear')).toBe(false);
+    expect(bulk(b)).toBeCloseTo(small, 5);
+  });
+
+  it('puts one ear on one side, keeps expressions and paint, and exports a valid game file', async () => {
+    const lib = new MemoryLibrary();
+    const a = figure(lib);
+    a.run('part.add', { part: 'head', style: 'realistic' });
+    a.run('part.save', { part: 'ear', name: 'Neat' });
+    const b = figure(lib);
+    b.run('part.add', { part: 'head', style: 'cartoon' });
+    b.run('paint.region', { region: 'head', color: '#cc8866' });
+    b.run('expression.new', { name: 'Smile', start: 'smile' });
+    const right = peak(b, 'right');
+    b.run('part.add', { saved: 'Neat', side: 'left' });
+    expect(openEdges(b)).toBe(0);
+    expect(b.model.regions.has('left_ear')).toBe(true);
+    expect(b.model.regions.has('right_ear')).toBe(false);
+    expect(peak(b, 'right')).toBeCloseTo(right, 3);
+    expect(b.model.expressions[0].delta.length).toBe(b.model.mesh!.vertexCount * 3);
+    expect(regionPoints(b, 'left_ear').c[0]).toEqual(regionPoints(b, 'head').c[0]);
+    b.run('bones.template', { template: 'human' });
+    b.run('bones.autoskin');
+    b.run('budget', { budget: 'character' });
+    const file = (await b.run('export')) as GlbFile;
+    const report = await validator.validateBytes(new Uint8Array(file.data));
+    expect(report.issues.messages.filter((m: { severity: number }) => m.severity === 0)).toEqual([]);
+  });
+
+  it('explains what it cannot do with ears', () => {
+    const lib = new MemoryLibrary();
+    const a = figure(lib);
+    expect(() => a.run('part.save', { part: 'ear', name: 'Smooth' })).toThrow(/no ear here/);
+    expect(() => a.run('part.add', { part: 'ear' })).toThrow(/an ear comes from your library/);
+    a.run('part.add', { part: 'head', style: 'cartoon' });
+    a.run('part.save', { part: 'ear', name: 'Jug' });
+    expect(() => a.run('part.add', { saved: 'Jug', side: 'middle' })).toThrow(/left, right or both/);
+    expect(() => a.run('part.add', { saved: 'Jug', part: 'nose' })).toThrow(/is an ear, not a nose/);
+    const broken = JSON.parse(partFileText(lib.get('Jug')!));
+    broken.data = broken.data.slice(0, 100);
+    lib.put(parsePartFile(JSON.stringify({ ...broken, name: 'Broken' })));
+    expect(() => a.run('part.add', { saved: 'Broken' })).toThrow(/saved ear is damaged/);
   });
 });

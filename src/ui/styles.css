@@ -749,3 +749,10 @@ button.on { border-color: var(--accent); color: var(--accent); }
 @media (min-width: 701px) and (min-height: 501px) {
   .viewport:has(.side-panel) .guide-card { left: 12px; top: 56px; transform: none; width: min(400px, calc(100% - 480px)); min-width: 280px; }
 }
+.my-parts { display: flex; flex-direction: column; gap: 6px; }
+.part-choice.mine img { width: 96px; height: 96px; object-fit: cover; border-radius: 8px; background: var(--bg, #1e1e26); }
+.mine-blank { display: grid; place-items: center; width: 96px; height: 96px; border-radius: 8px; border: 1px dashed var(--line, #3a3a48); color: var(--muted, #9a9aaa); font-size: 12px; text-transform: capitalize; }
+.mine-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.mine-actions button { flex: 1; min-height: 44px; }
+.mine-name { display: flex; flex-direction: column; gap: 6px; }
+.mine-name input { min-height: 44px; font-size: 16px; padding: 0 10px; }

@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { areaBox, areaEdgeLength, areaTriangles, type Area } from './area';
 import { exportGlb } from './exportGlb';
-import { PART_REGIONS, PART_STYLES } from './parts';
+import { PART_REGIONS, PART_STYLES, isPartKind, type PartKind } from './parts';
+import { MemoryLibrary, isSavedPart, partOnly, type PartLibrary, type SavedPart } from './library';
 import { EXPRESSION_STARTS, EXPRESSION_START_IDS, isExpressionStart, type Expression } from './expressions';
 import { gameReady, groundOffset, type ReadyIssue, type ReadyLevel, type ReadyReport } from './gameReady';
 import { TOOLS, isTool, quantize, type PathPoint, type Stroke, type Tool } from './mesh/brushes';
@@ -63,6 +64,8 @@ export class Clay {
   readonly maxTriangles: number;
   /** Set by the 3D view; null in tests and scripts without a screen. */
   view: ClayView | null = null;
+  /** Your saved parts. In memory here; the app swaps in one kept on the device. */
+  library: PartLibrary = new MemoryLibrary();
   private readonly undoBudget: number;
   private _project: ClayProject;
   private engine = new Engine();
@@ -93,6 +96,16 @@ export class Clay {
 
   get model(): Readonly<Model> {
     return this.engine.model;
+  }
+
+  /** Take a part off the figure as a saved part (it does not change the model). */
+  savePart(kind: PartKind, side: 'left' | 'right', name: string): SavedPart {
+    try {
+      return this.engine.savePart(kind, side, name);
+    } catch (err) {
+      if (err instanceof StepError) throw new CommandError(err.message);
+      throw err;
+    }
   }
 
   get canUndo(): boolean {
@@ -1265,21 +1278,87 @@ const list: CommandDef[] = [
       'neck, wrist, ankle, or (torso) at the neck, shoulders and hips; an arm goes from the shoulder to the wrist, a leg from the hip ' +
       'to just above the ankle. Parts follow the classic proportions and become regions ("head", "left_hand", "right_hand", ' +
       '"left_foot", "right_foot", "torso", "left_arm", "right_arm", "left_leg", "right_leg") for Close-up. A new head starts without ' +
-      'expressions. A torso and arms need the arms held out (T-pose). Put arms and legs on before hands and feet: these then fit the new wrists and ankles.',
-    usage: 'part.add("head", style="realistic")  part.add("hand", style="relaxed", side="both")  part.add("foot", style="boot")  part.add("torso", style="feminine")  part.add("arm", style="strong")  part.add("leg", style="lean", side="left")',
+      'expressions. A torso and arms need the arms held out (T-pose). Put arms and legs on before hands and feet: these then fit the new wrists and ankles. ' +
+      'saved="name" puts on one of your own parts from the library instead (see part.save); it is sized to this figure, mirrored ' +
+      'for the other side, and fitted where it joins. A saved head keeps its expressions.',
+    usage: 'part.add("head", style="realistic")  part.add("hand", style="relaxed", side="both")  part.add("foot", style="boot")  part.add("torso", style="feminine")  part.add("arm", style="strong")  part.add("leg", style="lean", side="left")  part.add(saved="Grumpy head")',
     params: ['part', 'style', 'side'],
     run(clay, args) {
       const cmd = 'part.add';
-      unknownKeys(cmd, args, ['part', 'style', 'side']);
+      unknownKeys(cmd, args, ['part', 'style', 'side', 'saved']);
       requireModel(clay, cmd);
-      const part = args.part;
+      const out: Record<string, unknown> = {};
+      let part = args.part;
+      if (args.saved !== undefined) {
+        if (typeof args.saved !== 'string') throw new CommandError(`${cmd}: "saved" is the name of a part in your library.`);
+        const entry = clay.library.get(args.saved);
+        if (!entry) {
+          const names = clay.library.list().map((e) => `"${e.name}"`);
+          throw new CommandError(`${cmd}: there is no saved part "${args.saved}". ${names.length ? `Your parts: ${names.join(', ')}.` : 'Your library is empty: save a part first (part.save).'}`);
+        }
+        if (part !== undefined && part !== entry.kind) throw new CommandError(`${cmd}: "${entry.name}" is a ${entry.kind}, not a ${String(part)}.`);
+        if (args.style !== undefined) throw new CommandError(`${cmd}: a saved part has no style.`);
+        part = entry.kind;
+        out.saved = partOnly(entry);
+      } else {
+        out.part = part;
+      }
       if (!['head', 'torso', 'arm', 'hand', 'leg', 'foot'].includes(String(part))) throw new CommandError(`${cmd}: "part" must be head, torso, arm, hand, leg or foot.`);
-      const out: Record<string, unknown> = { part };
       if (args.style !== undefined) out.style = args.style;
-      if ((part === 'head' || part === 'torso') && args.side !== undefined) throw new CommandError(`${cmd}: a ${part} has no side.`);
+      if ((part === 'head' || part === 'torso') && args.side !== undefined) throw new CommandError(`${cmd}: a ${String(part)} has no side.`);
       if (args.side !== undefined) out.side = args.side;
       clay.pushStep({ cmd, args: out });
       return partSummary(clay);
+    },
+  },
+  {
+    name: 'part.save',
+    summary:
+      'Save a part of the figure to your library, to put on other figures (part.add(saved=...)): the head, torso, or one hand, ' +
+      'foot, arm or leg (side left or right; default left). It takes the part\'s region if it was put on, or else what is in its ' +
+      'slot, with its paint and (a head) its expressions. The same name replaces the old part. The model does not change.',
+    usage: 'part.save("head", name="Grumpy head")  part.save("hand", side="right", name="Claw")',
+    params: ['part', 'name', 'side'],
+    run(clay, args) {
+      const cmd = 'part.save';
+      unknownKeys(cmd, args, ['part', 'name', 'side']);
+      requireModel(clay, cmd);
+      const kind = args.part;
+      if (!isPartKind(kind)) throw new CommandError(`${cmd}: "part" must be head, torso, arm, hand, leg or foot.`);
+      const side = args.side ?? 'left';
+      if ((kind === 'head' || kind === 'torso') && args.side !== undefined) throw new CommandError(`${cmd}: a ${kind} has no side.`);
+      if (side !== 'left' && side !== 'right') throw new CommandError(`${cmd}: "side" is left or right.`);
+      const name = typeof args.name === 'string' ? args.name.trim() : '';
+      if (!name || name.length > 40) throw new CommandError(`${cmd}: give the part a "name" (1 to 40 letters).`);
+      const replaced = !!clay.library.get(name);
+      const part = clay.savePart(kind, side, name);
+      clay.library.put({ ...part, saved: new Date().toISOString() });
+      return { name, part: kind, points: part.points, expressions: part.expressions, replaced };
+    },
+  },
+  {
+    name: 'part.library',
+    summary: 'The parts saved in your library: name, kind, size and when saved.',
+    usage: 'part.library()',
+    params: [],
+    run(clay, args) {
+      unknownKeys('part.library', args, []);
+      return {
+        parts: clay.library.list().map((e) => ({ name: e.name, part: e.kind, points: e.points, expressions: e.expressions, saved: e.saved })),
+      };
+    },
+  },
+  {
+    name: 'part.forget',
+    summary: 'Take a saved part out of your library. Figures it was put on keep it.',
+    usage: 'part.forget("Grumpy head")',
+    params: ['name'],
+    run(clay, args) {
+      const cmd = 'part.forget';
+      unknownKeys(cmd, args, ['name']);
+      if (typeof args.name !== 'string' || !clay.library.get(args.name)) throw new CommandError(`${cmd}: there is no saved part "${String(args.name)}".`);
+      clay.library.remove(args.name);
+      return { forgot: args.name, parts: clay.library.list().map((e) => e.name) };
     },
   },
   {
@@ -1801,6 +1880,10 @@ export function stepLabel(step: Step): string {
       return 'Melt joins';
     case 'part.add': {
       const a = step.args;
+      if (isSavedPart(a.saved)) {
+        const one = a.side === 'left' || a.side === 'right';
+        return `Put on ${a.saved.name}${one ? ` (${String(a.side)})` : ''}`;
+      }
       if (a.part === 'head') return `Put on ${a.style === 'cartoon' ? 'cartoon' : 'realistic'} head`;
       if (a.part === 'torso') return `Put on ${a.style === 'feminine' ? 'curvy' : 'broad'} torso`;
       const one = a.side === 'left' || a.side === 'right';

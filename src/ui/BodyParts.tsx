@@ -1,7 +1,12 @@
 import type { ComponentChildren } from 'preact';
 import { useState } from 'preact/hooks';
-import type { Clay } from '../core/clay';
-import { PART_REGIONS, PART_STYLES, type FootStyle, type HandSide, type HandStyle, type HeadStyle, type LimbStyle, type TorsoStyle } from '../core/parts';
+import type { Clay, ScreenshotView } from '../core/clay';
+import { PART_FILE_EXTENSION, parsePartFile, partFileText } from '../core/library';
+import {
+  PART_REGIONS, PART_STYLES, type FootStyle, type HandSide, type HandStyle, type HeadStyle, type LimbStyle, type PartKind, type TorsoStyle,
+} from '../core/parts';
+import { slugify } from '../core/project';
+import { deliverFile, pickTextFile } from './files';
 import { FaceFrontPic, FootStylePic, HandStylePic, LimbStylePic, TorsoStylePic } from './Pictures';
 
 type Act = (fn: () => unknown, success?: string) => void;
@@ -16,6 +21,15 @@ const isLeg = (s: Slot): s is 'leftLeg' | 'rightLeg' => s === 'leftLeg' || s ===
 const isLeftSide = (s: Slot) => s === 'left' || s === 'leftFoot' || s === 'leftArm' || s === 'leftLeg';
 const isFoot = (s: Slot): s is 'leftFoot' | 'rightFoot' => s === 'leftFoot' || s === 'rightFoot';
 const isHand = (s: Slot): s is 'left' | 'right' => s === 'left' || s === 'right';
+const kindOf = (s: Slot): PartKind =>
+  s === 'head' ? 'head' : s === 'torso' ? 'torso' : isHand(s) ? 'hand' : isFoot(s) ? 'foot' : isArm(s) ? 'arm' : 'leg';
+const slotFor = (k: PartKind): Slot =>
+  k === 'head' ? 'head' : k === 'torso' ? 'torso' : k === 'hand' ? 'left' : k === 'foot' ? 'leftFoot' : k === 'arm' ? 'leftArm' : 'leftLeg';
+const KIND_WORD: Record<PartKind, [string, string]> = {
+  head: ['head', 'heads'], torso: ['torso', 'torsos'], hand: ['hand', 'hands'], foot: ['foot', 'feet'], arm: ['arm', 'arms'], leg: ['leg', 'legs'],
+};
+/** The side a part's picture is taken from: the face from the front, a hand from above, a foot from its side. */
+const PICTURE_VIEW: Record<PartKind, ScreenshotView> = { head: 'three_quarter', torso: 'front', hand: 'top', foot: 'left', arm: 'front', leg: 'front' };
 
 /**
  * The character map: the figure's skeleton with places for ready-made parts.
@@ -39,6 +53,12 @@ export function BodyPartsPanel({ clay, act, onWorkOn, onClose }: {
   const [legStyle, setLegStyle] = useState<LimbStyle>('lean');
   const [both, setBoth] = useState(true);
   const [melting, setMelting] = useState(false);
+  /** A saved part picked instead of a ready-made one. */
+  const [chosen, setChosen] = useState<string | null>(null);
+  /** The name being typed for a part to save, or null. */
+  const [naming, setNaming] = useState<string | null>(null);
+  const [, setTick] = useState(0);
+  const bump = () => setTick((n) => n + 1);
   const anyPart = Object.values(PART_REGIONS).some((r) => regions.has(r));
   const melt = () => {
     setMelting(true);
@@ -50,9 +70,21 @@ export function BodyPartsPanel({ clay, act, onWorkOn, onClose }: {
   };
   const has = (s: Slot) => regions.has(PART_REGIONS[s]);
   const region = PART_REGIONS[slot];
+  const kind = kindOf(slot);
+  const [one, many] = KIND_WORD[kind];
+  const mine = clay.library.list().filter((e) => e.kind === kind);
+  const picked = chosen ? clay.library.get(chosen) ?? null : null;
+  const pick = (s: Slot) => {
+    setSlot(s);
+    if (kindOf(s) !== kind) setChosen(null);
+    setNaming(null);
+  };
 
   const putOn = () => {
-    if (slot === 'head') {
+    if (picked) {
+      const side: HandSide | undefined = kind === 'head' || kind === 'torso' ? undefined : both ? 'both' : isLeftSide(slot) ? 'left' : 'right';
+      act(() => clay.run('part.add', { saved: picked.name, ...(side ? { side } : {}) }), `${picked.name} on. Tap Melt joins when all your parts are on.`);
+    } else if (slot === 'head') {
       act(() => clay.run('part.add', { part: 'head', style: headStyle }), `${PART_STYLES.head[headStyle].label} on. Tap Work on it to sculpt it close up.`);
     } else if (slot === 'torso') {
       act(() => clay.run('part.add', { part: 'torso', style: torsoStyle }), `${PART_STYLES.torso[torsoStyle].label} on. Tap Work on it to sculpt it close up.`);
@@ -72,6 +104,57 @@ export function BodyPartsPanel({ clay, act, onWorkOn, onClose }: {
     }
   };
 
+  const startSaving = () => {
+    let name = `My ${one}`;
+    for (let i = 2; clay.library.get(name); i++) name = `My ${one} ${i}`;
+    setNaming(name);
+  };
+  const save = () => {
+    const name = (naming ?? '').trim();
+    const side = isLeftSide(slot) || kind === 'head' || kind === 'torso' ? 'left' : 'right';
+    let ok = false;
+    act(() => {
+      clay.run('part.save', { part: kind, name, ...(kind === 'head' || kind === 'torso' ? {} : { side }) });
+      ok = true;
+    }, `Saved "${name}" to your parts. It can go on any figure now.`);
+    if (!ok) return;
+    setNaming(null);
+    setChosen(name);
+    bump();
+    // A picture for its card: the part close up, if it is a region.
+    if (clay.view && regions.has(region)) {
+      const view = kind === 'foot' && !isLeftSide(slot) ? 'right' : PICTURE_VIEW[kind];
+      clay.view.screenshot(view, 192, clay.areaInfo({ region }).box).then((picture) => {
+        const entry = clay.library.get(name);
+        if (entry) clay.library.put({ ...entry, picture });
+        bump();
+      }).catch(() => undefined);
+    }
+  };
+  const forget = (name: string) => {
+    if (!confirm(`Take "${name}" out of your parts? Figures it is on keep it.`)) return;
+    act(() => clay.run('part.forget', { name }), `"${name}" is out of your parts.`);
+    setChosen(null);
+    bump();
+  };
+  const share = (name: string) => {
+    const entry = clay.library.get(name);
+    if (entry) void deliverFile(`${slugify(name) || 'part'}${PART_FILE_EXTENSION}`, partFileText(entry), 'application/json');
+  };
+  const addFromFile = async () => {
+    const file = await pickTextFile(`${PART_FILE_EXTENSION},application/json`);
+    if (!file) return;
+    act(() => {
+      const entry = parsePartFile(file.text);
+      let name = entry.name;
+      for (let i = 2; clay.library.get(name); i++) name = `${entry.name} ${i}`;
+      clay.library.put({ ...entry, name });
+      setSlot(slotFor(entry.kind));
+      setChosen(name);
+      bump();
+    }, 'Part added to your parts.');
+  };
+
   const Spot = ({ id, children }: { id: Slot; children: ComponentChildren }) => (
     <g
       class={`map-spot ${slot === id ? 'on' : ''} ${has(id) ? 'done' : ''}`}
@@ -80,8 +163,8 @@ export function BodyPartsPanel({ clay, act, onWorkOn, onClose }: {
       aria-label={`${SLOT_LABEL[id]}${has(id) ? ' (has a new part)' : ''}`}
       aria-pressed={slot === id}
       data-guide={`map-${id}`}
-      onClick={() => setSlot(id)}
-      onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && setSlot(id)}
+      onClick={() => pick(id)}
+      onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && pick(id)}
     >
       {children}
     </g>
@@ -157,7 +240,7 @@ export function BodyPartsPanel({ clay, act, onWorkOn, onClose }: {
           {slot === 'head' && (
             <div class="part-choices" role="group" aria-label="Head">
               {(['realistic', 'cartoon'] as const).map((s) => (
-                <button key={s} class={`part-choice ${headStyle === s ? 'on' : ''}`} aria-pressed={headStyle === s} data-guide={`part-head-${s}`} onClick={() => setHeadStyle(s)}>
+                <button key={s} class={`part-choice ${!picked && headStyle === s ? 'on' : ''}`} aria-pressed={!picked && headStyle === s} data-guide={`part-head-${s}`} onClick={() => { setHeadStyle(s); setChosen(null); }}>
                   <FaceFrontPic cartoon={s === 'cartoon'} />
                   <strong>{PART_STYLES.head[s].label}</strong>
                   <span class="small muted">{PART_STYLES.head[s].hint}</span>
@@ -168,7 +251,7 @@ export function BodyPartsPanel({ clay, act, onWorkOn, onClose }: {
           {slot === 'torso' && (
             <div class="part-choices" role="group" aria-label="Torso">
               {(['masculine', 'feminine'] as const).map((s) => (
-                <button key={s} class={`part-choice ${torsoStyle === s ? 'on' : ''}`} aria-pressed={torsoStyle === s} data-guide={`part-torso-${s}`} onClick={() => setTorsoStyle(s)}>
+                <button key={s} class={`part-choice ${!picked && torsoStyle === s ? 'on' : ''}`} aria-pressed={!picked && torsoStyle === s} data-guide={`part-torso-${s}`} onClick={() => { setTorsoStyle(s); setChosen(null); }}>
                   <TorsoStylePic curvy={s === 'feminine'} />
                   <strong>{PART_STYLES.torso[s].label}</strong>
                   <span class="small muted">{PART_STYLES.torso[s].hint}</span>
@@ -179,7 +262,7 @@ export function BodyPartsPanel({ clay, act, onWorkOn, onClose }: {
           {isHand(slot) && (
             <div class="part-choices" role="group" aria-label="Hand">
               {(['relaxed', 'open'] as const).map((s) => (
-                <button key={s} class={`part-choice ${handStyle === s ? 'on' : ''}`} aria-pressed={handStyle === s} data-guide={`part-hand-${s}`} onClick={() => setHandStyle(s)}>
+                <button key={s} class={`part-choice ${!picked && handStyle === s ? 'on' : ''}`} aria-pressed={!picked && handStyle === s} data-guide={`part-hand-${s}`} onClick={() => { setHandStyle(s); setChosen(null); }}>
                   <HandStylePic open={s === 'open'} />
                   <strong>{PART_STYLES.hand[s].label}</strong>
                   <span class="small muted">{PART_STYLES.hand[s].hint}</span>
@@ -190,7 +273,7 @@ export function BodyPartsPanel({ clay, act, onWorkOn, onClose }: {
           {isFoot(slot) && (
             <div class="part-choices" role="group" aria-label="Foot">
               {(['bare', 'boot'] as const).map((s) => (
-                <button key={s} class={`part-choice ${footStyle === s ? 'on' : ''}`} aria-pressed={footStyle === s} data-guide={`part-foot-${s}`} onClick={() => setFootStyle(s)}>
+                <button key={s} class={`part-choice ${!picked && footStyle === s ? 'on' : ''}`} aria-pressed={!picked && footStyle === s} data-guide={`part-foot-${s}`} onClick={() => { setFootStyle(s); setChosen(null); }}>
                   <FootStylePic boot={s === 'boot'} />
                   <strong>{PART_STYLES.foot[s].label}</strong>
                   <span class="small muted">{PART_STYLES.foot[s].hint}</span>
@@ -202,9 +285,9 @@ export function BodyPartsPanel({ clay, act, onWorkOn, onClose }: {
             <div class="part-choices" role="group" aria-label={isArm(slot) ? 'Arm' : 'Leg'}>
               {(['lean', 'strong'] as const).map((s) => {
                 const leg = isLeg(slot);
-                const on = (leg ? legStyle : armStyle) === s;
+                const on = !picked && (leg ? legStyle : armStyle) === s;
                 return (
-                  <button key={s} class={`part-choice ${on ? 'on' : ''}`} aria-pressed={on} data-guide={`part-${leg ? 'leg' : 'arm'}-${s}`} onClick={() => (leg ? setLegStyle : setArmStyle)(s)}>
+                  <button key={s} class={`part-choice ${on ? 'on' : ''}`} aria-pressed={on} data-guide={`part-${leg ? 'leg' : 'arm'}-${s}`} onClick={() => { (leg ? setLegStyle : setArmStyle)(s); setChosen(null); }}>
                     <LimbStylePic leg={leg} strong={s === 'strong'} />
                     <strong>{PART_STYLES[leg ? 'leg' : 'arm'][s].label}</strong>
                     <span class="small muted">{PART_STYLES[leg ? 'leg' : 'arm'][s].hint}</span>
@@ -213,6 +296,57 @@ export function BodyPartsPanel({ clay, act, onWorkOn, onClose }: {
               })}
             </div>
           )}
+          <div class="my-parts" data-guide="my-parts">
+            <h3 class="part-h">Your {many}</h3>
+            {mine.length ? (
+              <div class="part-choices" role="group" aria-label={`Your ${many}`}>
+                {mine.map((e) => (
+                  <button
+                    key={e.name}
+                    class={`part-choice mine ${chosen === e.name ? 'on' : ''}`}
+                    aria-pressed={chosen === e.name}
+                    data-guide={`my-part-${slugify(e.name)}`}
+                    onClick={() => setChosen(e.name)}
+                  >
+                    {e.picture ? <img src={e.picture} alt="" /> : <span class="mine-blank" aria-hidden="true">{one}</span>}
+                    <strong>{e.name}</strong>
+                    {e.expressions.length > 0 && <span class="small muted">with {e.expressions.join(', ')}</span>}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <p class="small muted">
+                None yet. Sculpt a {one} you like, then save it here: it can go on any figure, sized to fit, and mirrored for the other side.
+              </p>
+            )}
+            {picked && (
+              <div class="mine-actions">
+                <button onClick={() => share(picked.name)}>Save as file</button>
+                <button onClick={() => forget(picked.name)}>Forget</button>
+              </div>
+            )}
+            {naming === null ? (
+              <div class="mine-actions">
+                <button data-guide="part-save" onClick={startSaving}>Save this {one} to your parts…</button>
+                <button onClick={() => void addFromFile()}>Add from file…</button>
+              </div>
+            ) : (
+              <form class="mine-name" onSubmit={(ev) => { ev.preventDefault(); save(); }}>
+                <label class="small" for="part-name">Name for this {one}</label>
+                <input
+                  id="part-name"
+                  data-guide="part-save-name"
+                  value={naming}
+                  maxLength={40}
+                  onInput={(ev) => setNaming((ev.target as HTMLInputElement).value)}
+                />
+                <div class="mine-actions">
+                  <button type="submit" class="primary-btn" data-guide="part-save-ok" disabled={!naming.trim()}>Save</button>
+                  <button type="button" onClick={() => setNaming(null)}>Cancel</button>
+                </div>
+              </form>
+            )}
+          </div>
           {slot !== 'head' && slot !== 'torso' ? (
             <label class="part-both">
               <input type="checkbox" checked={both} onChange={(e) => setBoth((e.target as HTMLInputElement).checked)} />
@@ -227,12 +361,15 @@ export function BodyPartsPanel({ clay, act, onWorkOn, onClose }: {
             </p>
           )}
           {slot === 'torso' && <p class="small muted">The arms must be held out (a T-pose), as the Figure starts.</p>}
-          {slot === 'head' && expressions.length > 0 && (
+          {slot === 'head' && expressions.length > 0 && !picked?.expressions.length && (
             <p class="small warn">Your expressions belong to the old face, so a new head starts without them (Undo brings them back).</p>
+          )}
+          {picked && picked.kind === 'head' && picked.expressions.length > 0 && (
+            <p class="small muted">This head brings its own expressions: {picked.expressions.join(', ')}.</p>
           )}
           <div class="part-actions">
             <button class="primary-btn" data-guide="part-put-on" onClick={putOn}>
-              {has(slot) ? 'Put on again (start over)' : 'Put on'}
+              {picked ? `Put on ${picked.name}` : has(slot) ? 'Put on again (start over)' : 'Put on'}
             </button>
             <button data-guide="part-work-on" disabled={!has(slot)} onClick={() => onWorkOn(region)}>Work on it</button>
           </div>
@@ -255,6 +392,8 @@ export function BodyPartsPanel({ clay, act, onWorkOn, onClose }: {
               <li><strong>A torso cuts at five places:</strong> the neck where it is narrowest, both arms near the shoulder and both legs near the hip. Put the torso on first if you can; parts put on later go on top of it just the same.</li>
               <li><strong>With bones,</strong> parts go where the joints are, and the skin is set up again.</li>
               <li><strong>Each part becomes a region</strong> (head, torso, left hand, left foot …), so Close-up, Paint and Parts can pick it.</li>
+              <li><strong>Your own parts</strong> are kept as they sit in their place (from the chin, the wrist, the hip …) and in its size, so on another figure they land in the same place and grow or shrink with it. Where they join, they are fitted to the new body; melt the joins after. They keep their paint, and a head its expressions.</li>
+              <li><strong>Your parts stay on this device.</strong> To move one to another device, use Save as file there and Add from file here. A project with a saved part on it opens anywhere, with or without your parts.</li>
             </ul>
           </details>
         </>

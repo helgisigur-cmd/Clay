@@ -404,7 +404,7 @@ export function fuseMesh(raw: RawMesh, opts: FuseOptions): Fused {
     const n = l.length;
     let around = 0;
     for (let x = 0; x < n; x++) around += dist(l[x], l[(x + 1) % n]);
-    if (n < 3 || around > 80 * h) throw new FuseError('Clay could not melt these joins cleanly. Try smoothing around the joins first, or put the parts on again.');
+    if (n < 3 || around > 120 * h) throw new FuseError('Clay could not melt these joins cleanly. Try smoothing around the joins first, or put the parts on again.');
     if (n === 3) { strip.push(l[2], l[1], l[0]); continue; }
     // Close it like a zip from its two far ends: one side walks forward, the other back.
     let s0 = 0, e0 = 0, far = -1;

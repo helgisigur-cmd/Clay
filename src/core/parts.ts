@@ -1103,7 +1103,7 @@ function fitRadius(p: Float32Array, keep: (v: number) => boolean, centre: Vec3, 
 }
 
 /** The pieces of the model that stay (not mostly inside the slot), as a test per point. */
-function staying(raw: RawMesh, inSlot: (p: Float32Array, v: number) => boolean, share = 0.5): (v: number) => boolean {
+export function staying(raw: RawMesh, inSlot: (p: Float32Array, v: number) => boolean, share = 0.5): (v: number) => boolean {
   const V = raw.positions.length / 3;
   const piece = pieces(raw.index, V);
   const total = new Map<number, number>(), inside = new Map<number, number>();
@@ -1354,12 +1354,19 @@ export function appendPart(raw: RawMesh, part: RawMesh): RawMesh {
   colors.set(raw.colors!);
   const surface = new Float32Array((V + P) * 2);
   surface.set(raw.surface!);
-  for (let v = V; v < V + P; v++) {
-    colors.set(CLAY_LINEAR, v * 3);
-    surface[v * 2] = CLAY_ROUGHNESS;
+  // A new part is bare clay; a saved one brings its paint.
+  if (part.colors && part.surface) {
+    colors.set(part.colors, V * 3);
+    surface.set(part.surface, V * 2);
+  } else {
+    for (let v = V; v < V + P; v++) {
+      colors.set(CLAY_LINEAR, v * 3);
+      surface[v * 2] = CLAY_ROUGHNESS;
+    }
   }
   const matIds = new Uint8Array(V + P);
   matIds.set(raw.matIds!);
+  if (part.matIds) matIds.set(part.matIds, V);
   const index = new Uint32Array(raw.index.length + part.index.length);
   index.set(raw.index);
   for (let i = 0; i < part.index.length; i++) index[raw.index.length + i] = part.index[i] + V;
@@ -1375,4 +1382,72 @@ export function carryThroughCut<T extends Float32Array | Uint8Array>(arr: T, str
     for (let k = 0; k < stride; k++) out[m * stride + k] = arr[v * stride + k];
   }
   return out;
+}
+
+// ---- where each part goes, by kind and side --------------------------------
+
+export type AnySlot = HeadSlot | HandSlot | TorsoSlot | LimbSlot;
+
+export interface PartJob {
+  kind: PartKind;
+  slot: AnySlot;
+  /** The region the part becomes. */
+  region: string;
+  /** Share of a piece that must be in the slot for the whole piece to go (see cutAway). */
+  share: number;
+}
+
+/**
+ * The slots a part of a kind goes into, on one side or both (the right one an
+ * exact mirror image of the left). Without human bones, anchors (where the last
+ * part there went) decide; with them, the bones.
+ */
+export function findPartSlots(
+  mesh: SculptMesh, rig: Rig | null, anchors: ReadonlyMap<string, [Vec3, Vec3]>, kind: PartKind, side: HandSide,
+): PartJob[] {
+  if (kind === 'head') return [{ kind, slot: headSlot(mesh, rig), region: PART_REGIONS.head, share: 0.5 }];
+  if (kind === 'torso') return [{ kind, slot: torsoSlot(mesh, rig, anchors), region: PART_REGIONS.torso, share: TORSO_SHARE }];
+  if (kind === 'arm' || kind === 'leg') {
+    const left = side !== 'right' ? limbSlot(mesh, rig, kind, 'left', anchors) : null;
+    const right = side === 'right' ? limbSlot(mesh, rig, kind, 'right', anchors) : side === 'both' ? mirrorLimbSlot(left!) : null;
+    const out: PartJob[] = [];
+    for (const slot of [left, right]) {
+      if (!slot) continue;
+      const region = kind === 'arm'
+        ? slot.side === 'left' ? PART_REGIONS.leftArm : PART_REGIONS.rightArm
+        : slot.side === 'left' ? PART_REGIONS.leftLeg : PART_REGIONS.rightLeg;
+      // Never take whole pieces: the hand or foot beyond the limb stays.
+      out.push({ kind, slot, region, share: 1 });
+    }
+    return out;
+  }
+  const foot = kind === 'foot';
+  const find = (at: 'left' | 'right') => {
+    const anchor = anchors.get(`${at}_${foot ? 'ankle' : 'wrist'}`);
+    if (anchor) return endSlotAt(mesh, foot ? 'foot' : 'hand', anchor[0], anchor[1], at);
+    return (foot ? footSlot : handSlot)(mesh, rig, at);
+  };
+  const left = side !== 'right' ? find('left') : null;
+  const right = side === 'right' ? find('right') : side === 'both' ? mirrorSlot(left!) : null;
+  const out: PartJob[] = [];
+  for (const slot of [left, right]) {
+    if (!slot) continue;
+    const region = foot
+      ? slot.side === 'left' ? PART_REGIONS.leftFoot : PART_REGIONS.rightFoot
+      : PART_REGIONS[slot.side];
+    out.push({ kind, slot, region, share: 0.5 });
+  }
+  return out;
+}
+
+/** The region a part of a kind on a side becomes. */
+export function partRegion(kind: PartKind, side: 'left' | 'right'): string {
+  switch (kind) {
+    case 'head': return PART_REGIONS.head;
+    case 'torso': return PART_REGIONS.torso;
+    case 'hand': return PART_REGIONS[side];
+    case 'foot': return side === 'left' ? PART_REGIONS.leftFoot : PART_REGIONS.rightFoot;
+    case 'arm': return side === 'left' ? PART_REGIONS.leftArm : PART_REGIONS.rightArm;
+    case 'leg': return side === 'left' ? PART_REGIONS.leftLeg : PART_REGIONS.rightLeg;
+  }
 }

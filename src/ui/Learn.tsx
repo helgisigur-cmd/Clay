@@ -885,6 +885,45 @@ export const GUIDES: Guide[] = [
     ],
   },
   {
+    id: 'my-parts',
+    kind: 'technique',
+    title: 'Your own parts',
+    blurb: 'Save a head (or a hand, a boot …) you sculpted, and put it on another character.',
+    steps: [
+      figureStep,
+      {
+        text: 'A part you sculpted once can go on every character: save it to your parts. It is kept in its place (from the chin, the wrist, the hip …) and in its size, so on another figure it lands in the same place and grows or shrinks with it.',
+        show: [],
+        pic: () => <FaceFrontPic />,
+      },
+      { text: 'Tap Body parts… on the right.', show: ['bodyparts'], done: (c) => c.panel === 'bodyparts' },
+      {
+        text: 'With Head picked on the map, tap Put on. (In your own work you would now shape it in Close-up and paint it: all of that is saved with it.)',
+        show: ['part-put-on'],
+        done: (c) => c.clay.model.regions.has('head'),
+      },
+      {
+        text: 'Under Your heads, tap Save this head to your parts…, give it a name and tap Save. It gets a picture, and it stays on this device.',
+        show: ['part-save', 'part-save-ok'],
+        done: (c) => c.clay.library.list().some((e) => e.kind === 'head'),
+      },
+      {
+        text: 'Now a new character: tap New shape, then Figure.',
+        show: ['new-shape', 'shape-figure'],
+        done: (c) => c.clay.model.shape === 'figure' && !c.clay.model.regions.has('head'),
+      },
+      {
+        text: 'Open Body parts… again. Under Your heads, tap your head, then tap Put on. It is sized to this figure and fitted to its neck.',
+        show: ['bodyparts', 'my-parts', 'part-put-on'],
+        done: (c) => c.newSteps.some((st) => st.cmd === 'part.add' && !!st.args.saved),
+      },
+      {
+        text: 'Melt the joins when all your parts are on. A saved hand, foot, arm or leg goes on both sides, mirrored. To take a part to another device, pick it and tap Save as file; there, tap Add from file….',
+        show: ['part-fuse'],
+      },
+    ],
+  },
+  {
     id: 'expressions',
     kind: 'technique',
     title: 'Expressions: a face that talks',

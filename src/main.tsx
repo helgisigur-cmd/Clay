@@ -1,6 +1,6 @@
 import { render } from 'preact';
 import { Clay } from './core/clay';
-import { loadAutosave, requestPersistentStorage } from './core/storage';
+import { DeviceLibrary, loadAutosave, requestPersistentStorage } from './core/storage';
 import { App } from './ui/App';
 import './ui/styles.css';
 
@@ -39,6 +39,7 @@ async function start() {
     clay.run('rename', { name: 'my crate' });
     clay.run('new', { shape: 'crate' });
   }
+  clay.library = await DeviceLibrary.load();
   window.clay = clay;
   void requestPersistentStorage();
   render(<App clay={clay} />, document.getElementById('app')!);

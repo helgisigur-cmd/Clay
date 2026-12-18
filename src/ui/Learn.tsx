@@ -888,7 +888,7 @@ export const GUIDES: Guide[] = [
     id: 'my-parts',
     kind: 'technique',
     title: 'Your own parts',
-    blurb: 'Save a head (or a hand, a boot …) you sculpted, and put it on another character.',
+    blurb: 'Save a head (or a nose, a hand, a boot …) you sculpted, and put it on another character.',
     steps: [
       figureStep,
       {
@@ -916,6 +916,21 @@ export const GUIDES: Guide[] = [
         text: 'Open Body parts… again. Under Your heads, tap your head, then tap Put on. It is sized to this figure and fitted to its neck.',
         show: ['bodyparts', 'my-parts', 'part-put-on'],
         done: (c) => c.newSteps.some((st) => st.cmd === 'part.add' && !!st.args.saved),
+      },
+      {
+        text: 'Noses go in your parts too. Tap the small nose on the map\'s head, then under Your noses tap Save this nose to your parts…, name it and tap Save.',
+        show: ['map-nose', 'part-save', 'part-save-ok'],
+        done: (c) => c.clay.library.list().some((e) => e.kind === 'nose'),
+      },
+      {
+        text: 'Try it on another face: tap Head on the map, pick the Cartoon head and tap Put on.',
+        show: ['map-head', 'part-head-cartoon', 'part-put-on'],
+        done: (c) => c.newSteps.some((st) => st.cmd === 'part.add' && st.args.part === 'head' && st.args.style === 'cartoon'),
+      },
+      {
+        text: 'Now tap the nose on the map, pick your nose and tap Put on. The cartoon nose goes and yours takes its place, sized to this head, with its bottom where the old one\'s was.',
+        show: ['map-nose', 'my-parts', 'part-put-on'],
+        done: (c) => c.newSteps.some((st) => st.cmd === 'part.add' && (st.args.saved as { kind?: string } | undefined)?.kind === 'nose'),
       },
       {
         text: 'Melt the joins when all your parts are on. A saved hand, foot, arm or leg goes on both sides, mirrored. To take a part to another device, pick it and tap Save as file; there, tap Add from file….',

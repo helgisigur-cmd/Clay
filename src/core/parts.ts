@@ -565,12 +565,24 @@ export interface HeadSlot {
 }
 
 /** Where a head goes: the figure's head, found from the Head bone or the neck. */
-export function headSlot(mesh: SculptMesh, rig: Rig | null): HeadSlot {
-  const f = headFrame(mesh, rig);
+export function headSlot(mesh: SculptMesh, rig: Rig | null, head: Uint8Array | null = null): HeadSlot {
+  const f = headFrame(mesh, rig, head);
   if (f.source === 'whole') throw new PartError('A head goes on a figure with a neck. Start from New shape → Figure.');
   const height = f.crown - f.chin;
-  const cutY = f.chin - 0.12 * height;
+  let cutY = f.chin - 0.12 * height;
   const reach = Math.max(f.width, 0.7 * height) * 0.9;
+  if (head) {
+    // A head put on before: the new one joins the body where that one did (the top of the body's neck
+    // under it). Lower down, the shoulders would be taken for the neck.
+    const p = mesh.positions, zc = (f.front + f.back) / 2;
+    let top = -Infinity;
+    for (let v = 0; v < Math.min(mesh.vertexCount, head.length); v++) {
+      if (head[v]) continue;
+      const y = p[v * 3 + 1];
+      if (y < f.chin && Math.abs(p[v * 3] - f.x) < 0.45 * height && Math.abs(p[v * 3 + 2] - zc) < 0.45 * height) top = Math.max(top, y);
+    }
+    if (top > f.chin - 0.4 * height && Math.abs(top - cutY) > 0.02 * height) cutY = top;
+  }
   return {
     chin: f.chin,
     height,
@@ -1404,8 +1416,9 @@ export interface PartJob {
  */
 export function findPartSlots(
   mesh: SculptMesh, rig: Rig | null, anchors: ReadonlyMap<string, [Vec3, Vec3]>, kind: PartKind, side: HandSide,
+  head: Uint8Array | null = null,
 ): PartJob[] {
-  if (kind === 'head') return [{ kind, slot: headSlot(mesh, rig), region: PART_REGIONS.head, share: 0.5 }];
+  if (kind === 'head') return [{ kind, slot: headSlot(mesh, rig, head), region: PART_REGIONS.head, share: 0.5 }];
   if (kind === 'torso') return [{ kind, slot: torsoSlot(mesh, rig, anchors), region: PART_REGIONS.torso, share: TORSO_SHARE }];
   if (kind === 'arm' || kind === 'leg') {
     const left = side !== 'right' ? limbSlot(mesh, rig, kind, 'left', anchors) : null;

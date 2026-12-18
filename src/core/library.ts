@@ -21,11 +21,15 @@ import type { Vec3 } from './types';
 
 export const PART_FORMAT = 'clay-part';
 
+/** What can be kept in the library: the body parts, and noses (kept as a shape on the face, see nose.ts). */
+export type LibraryKind = PartKind | 'nose';
+export const isLibraryKind = (v: unknown): v is LibraryKind => v === 'nose' || isPartKind(v);
+
 export interface SavedPart {
   format: typeof PART_FORMAT;
   version: 1;
   name: string;
-  kind: PartKind;
+  kind: LibraryKind;
   points: number;
   triangles: number;
   /** Names of the expressions it carries (a head saved with its faces). */
@@ -69,7 +73,7 @@ export class MemoryLibrary implements PartLibrary {
 export function isSavedPart(v: unknown): v is SavedPart {
   if (typeof v !== 'object' || v === null) return false;
   const p = v as Record<string, unknown>;
-  return p.format === PART_FORMAT && p.version === 1 && typeof p.name === 'string' && isPartKind(p.kind) &&
+  return p.format === PART_FORMAT && p.version === 1 && typeof p.name === 'string' && isLibraryKind(p.kind) &&
     typeof p.data === 'string' && Array.isArray(p.openings) && Array.isArray(p.expressions);
 }
 
@@ -316,7 +320,7 @@ export interface PartSource {
 export function savePart(src: PartSource, kind: PartKind, side: 'left' | 'right', name: string): SavedPart {
   const mesh = src.mesh;
   const k = figureScale(mesh);
-  const [job] = findPartSlots(mesh, src.rig, src.anchors, kind, sided(kind) ? side : 'left');
+  const [job] = findPartSlots(mesh, src.rig, src.anchors, kind, sided(kind) ? side : 'left', src.regions.get('head') ?? null);
   const V = mesh.vertexCount, p = mesh.positions;
   const region = src.regions.get(job.region);
   const marked = new Uint8Array(V);
@@ -547,7 +551,7 @@ export interface PlacedPart {
  * slot, mirrored for the right side, and fitted to the body's width where it
  * joins (so the join is close enough to melt).
  */
-export function placePart(body: RawMesh, slot: AnySlot, saved: SavedPart, k: number, share: number): PlacedPart {
+export function placePart(body: RawMesh, slot: AnySlot, saved: SavedPart & { kind: PartKind }, k: number, share: number): PlacedPart {
   const kind = saved.kind;
   const m = unpack(saved.data);
   const right = sided(kind) && 'side' in slot && slot.side === 'right';

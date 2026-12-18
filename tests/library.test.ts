@@ -6,6 +6,8 @@ import type { GlbFile } from '../src/core/exportGlb';
 import { MemoryLibrary, PartFileError, parsePartFile, partFileText } from '../src/core/library';
 import { parseProject, serializeProject } from '../src/core/project';
 import { SHAPES } from '../src/core/shapes';
+import { headFrame } from '../src/core/proportions';
+import { readNose } from '../src/core/nose';
 
 function figure(library = new MemoryLibrary(), size?: number[]): Clay {
   const clay = new Clay();
@@ -207,5 +209,115 @@ describe('parts library', { timeout: 120_000 }, () => {
     box.library = lib;
     box.run('new', { shape: 'crate' });
     expect(() => box.run('part.save', { part: 'head', name: 'x' })).toThrow(/neck|figure/);
+  });
+});
+
+describe('noses in the library', { timeout: 120_000 }, () => {
+  /** The nose's height above the face around it, at its highest, in head heights. */
+  const peak = (c: Clay) => Math.max(...Array.from(readNose(c.model.mesh!, c.model.rig).relief).filter((r) => !Number.isNaN(r)));
+  /** Points behind the middle of the head, in order. */
+  const back = (c: Clay, z: number) => {
+    const m = c.model.mesh!, out: number[] = [];
+    for (let v = 0; v < m.vertexCount; v++) if (m.positions[v * 3 + 2] < z) out.push(m.positions[v * 3], m.positions[v * 3 + 1], m.positions[v * 3 + 2]);
+    return out;
+  };
+
+  it('swaps a realistic nose onto a cartoon head: closed, in place, the rest of the head as it was', () => {
+    const lib = new MemoryLibrary();
+    const a = figure(lib);
+    a.run('part.add', { part: 'head', style: 'realistic' });
+    expect(a.run('part.save', { part: 'nose', name: 'Roman' })).toMatchObject({ part: 'nose', expressions: [] });
+    expect(lib.get('Roman')!.kind).toBe('nose');
+
+    const b = figure(lib);
+    b.run('part.add', { part: 'head', style: 'cartoon' });
+    const middle = headFrame(b.model.mesh!, b.model.rig).z - 0.01;
+    const behind = back(b, middle);
+    const small = peak(b);
+    const out = b.run('part.add', { saved: 'Roman' }) as { parts: string[] };
+    expect(out.parts).toContain('nose');
+    expect(openEdges(b)).toBe(0);
+    expect(back(b, middle)).toEqual(behind);
+    // As tall as the saved one (in head heights), taller than the cartoon nose it replaced.
+    expect(peak(b)).toBeGreaterThan(small * 1.1);
+    expect(peak(b)).toBeCloseTo(peak(a), 1);
+    // The new nose sits where the old one was: the bottom of the nose, above the mouth.
+    const f = headFrame(b.model.mesh!, b.model.rig), H = f.crown - f.chin;
+    const { p } = regionPoints(b, 'nose');
+    const ys = p.map((q) => (q[1] - f.chin) / H);
+    expect(Math.min(...ys)).toBeGreaterThan(0.25);
+    expect(Math.max(...ys)).toBeLessThan(0.68);
+    expect(Math.max(...p.map((q) => Math.abs(q[0] - f.x) / f.width))).toBeLessThan(0.2);
+
+    // In the project, undoable, and it replays the same without the library.
+    const copy = new Clay();
+    copy.replaceProject(parseProject(serializeProject(b.project)));
+    expect(Array.from(copy.model.mesh!.positions)).toEqual(Array.from(b.model.mesh!.positions));
+    b.run('undo');
+    expect(b.model.regions.has('nose')).toBe(false);
+    expect(peak(b)).toBeCloseTo(small, 5);
+  });
+
+  it('keeps the expressions, paint and the rest of the figure', () => {
+    const lib = new MemoryLibrary();
+    const a = figure(lib);
+    a.run('part.add', { part: 'head', style: 'cartoon' });
+    a.run('part.save', { part: 'nose', name: 'Button' });
+    const b = figure(lib);
+    b.run('part.add', { part: 'head', style: 'realistic' });
+    b.run('paint.region', { region: 'head', color: '#cc8866' });
+    b.run('expression.new', { name: 'Smile', start: 'smile' });
+    b.run('part.add', { saved: 'Button' });
+    expect(openEdges(b)).toBe(0);
+    const m = b.model.mesh!;
+    expect(b.model.expressions.map((e) => e.name)).toEqual(['Smile']);
+    expect(b.model.expressions[0].delta.length).toBe(m.vertexCount * 3);
+    const head = b.model.regions.get('head')!;
+    expect(head.length).toBe(m.vertexCount);
+    // The nose is painted like the face around it.
+    const { c } = regionPoints(b, 'nose');
+    const { c: face } = regionPoints(b, 'head');
+    expect(c[0]).toEqual(face[0]);
+    // A second nose goes on over the first.
+    a.run('part.add', { part: 'head', style: 'realistic' });
+    a.run('part.save', { part: 'nose', name: 'Roman' });
+    b.run('part.add', { saved: 'Roman' });
+    expect(openEdges(b)).toBe(0);
+    expect(peak(b)).toBeCloseTo(peak(a), 1);
+  });
+
+  it('exports a figure with a swapped nose as a valid game file', async () => {
+    const lib = new MemoryLibrary();
+    const a = figure(lib);
+    a.run('part.add', { part: 'head', style: 'realistic' });
+    a.run('part.save', { part: 'nose', name: 'Roman' });
+    const b = figure(lib);
+    b.run('part.add', { part: 'head', style: 'cartoon' });
+    b.run('part.add', { saved: 'Roman' });
+    b.run('bones.template', { template: 'human' });
+    b.run('bones.autoskin');
+    b.run('budget', { budget: 'character' });
+    const file = (await b.run('export')) as GlbFile;
+    const report = await validator.validateBytes(new Uint8Array(file.data));
+    expect(report.issues.messages.filter((m: { severity: number }) => m.severity === 0)).toEqual([]);
+  });
+
+  it('explains what it cannot do with noses', () => {
+    const lib = new MemoryLibrary();
+    const a = figure(lib);
+    expect(() => a.run('part.save', { part: 'nose', name: 'Flat' })).toThrow(/no nose here/);
+    expect(() => a.run('part.add', { part: 'nose' })).toThrow(/from your library/);
+    a.run('part.add', { part: 'head', style: 'realistic' });
+    expect(() => a.run('part.save', { part: 'nose', side: 'left', name: 'x' })).toThrow(/no side/);
+    a.run('part.save', { part: 'nose', name: 'Roman' });
+    expect(() => a.run('part.add', { saved: 'Roman', side: 'left' })).toThrow(/no side/);
+    expect(() => a.run('part.add', { saved: 'Roman', part: 'head' })).toThrow(/is a nose, not a head/);
+    expect(a.run('part.library')).toMatchObject({ parts: [{ name: 'Roman', part: 'nose' }] });
+    const text = partFileText(lib.get('Roman')!);
+    expect(parsePartFile(text).kind).toBe('nose');
+    const broken = JSON.parse(text);
+    broken.data = broken.data.slice(0, 100);
+    lib.put(parsePartFile(JSON.stringify({ ...broken, name: 'Broken' })));
+    expect(() => a.run('part.add', { saved: 'Broken' })).toThrow(/damaged/);
   });
 });

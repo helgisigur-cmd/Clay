@@ -33,10 +33,10 @@ export class ProportionGuide {
   readonly group = new THREE.Group();
   private disposables: { dispose(): void }[] = [];
 
-  update(mesh: SculptMesh | null, rig: Rig | null, s: GuideSettings): GuideInfo | null {
+  update(mesh: SculptMesh | null, rig: Rig | null, s: GuideSettings, head: Uint8Array | null = null): GuideInfo | null {
     this.clear();
     if (!mesh || !(s.face || s.shapes || s.body)) return null;
-    const frame = headFrame(mesh, rig);
+    const frame = headFrame(mesh, rig, head);
     const H = frame.crown - frame.chin;
     let heads: number | null = null;
     if (s.face || s.shapes) {

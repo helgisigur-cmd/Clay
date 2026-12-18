@@ -7,7 +7,8 @@ import {
   isHandStyle, isHeadStyle, isPartKind, isTorsoStyle, findPartSlots, PART_REGIONS, type AnySlot, type HandSlot, type HeadSlot, type PartJob, type PartKind, type TorsoSlot,
 } from './parts';
 import type { RawMesh } from './mesh/baseMeshes';
-import { isSavedPart, placePart, savePart, type PlacedPart, type SavedPart } from './library';
+import { PART_FORMAT, isSavedPart, placePart, savePart, type LibraryKind, type PlacedPart, type SavedPart } from './library';
+import { NOSE_REGION, NoseError, clearNose, coarseNoseTriangles, packNose, placeNose, readNose, unpackNose, unpinchNose } from './nose';
 import { isExpressionName, isExpressionStart, starterDelta, subdivideDelta, type Expression } from './expressions';
 import { Stroke, isTool, type PathPoint, type StrokeOptions } from './mesh/brushes';
 import {
@@ -321,7 +322,7 @@ export class Engine {
         if (this.state.expressions.some((e) => e.name.toLowerCase() === name.toLowerCase())) throw new StepError(`expression: there is already one called "${name}".`);
         const start = step.args.start ?? 'blank';
         if (!isExpressionStart(start)) throw new StepError(`expression: unknown starting point "${String(start)}".`);
-        const delta = starterDelta(mesh, this.state.rig, start);
+        const delta = starterDelta(mesh, this.state.rig, start, this.state.regions.get(PART_REGIONS.head) ?? null);
         return this.setExpressions([...this.state.expressions, { name, delta }]);
       }
       case 'expression.rename': {
@@ -454,10 +455,22 @@ export class Engine {
   }
 
   /** A part of the figure, saved so it can go on other figures. */
-  savePart(kind: PartKind, side: 'left' | 'right', name: string): SavedPart {
+  savePart(kind: LibraryKind, side: 'left' | 'right', name: string): SavedPart {
     const s = this.state;
     if (!s.mesh) throw new StepError('part.save: there is no model yet. Start from a shape first.');
     if (s.editing) throw new StepError(`You are sculpting the expression "${s.editing.name}". Tap Done (expression.done()) first.`);
+    if (kind === 'nose') {
+      try {
+        const nose = readNose(s.mesh, s.rig, s.regions.get(PART_REGIONS.head) ?? null);
+        return {
+          format: PART_FORMAT, version: 1, name, kind, points: nose.nu * nose.nv, triangles: 0,
+          expressions: [], openings: [], data: packNose(nose),
+        };
+      } catch (err) {
+        if (err instanceof NoseError) throw new StepError(err.message);
+        throw err;
+      }
+    }
     const anchors = s.rig?.template === 'human' ? new Map<string, [Vec3, Vec3]>() : s.anchors;
     try {
       return savePart({ mesh: s.mesh, rig: s.rig, anchors, regions: s.regions, expressions: s.expressions }, kind, side, name);
@@ -472,6 +485,7 @@ export class Engine {
     const before = this.state;
     const saved = args.saved;
     if (saved !== undefined && !isSavedPart(saved)) throw new StepError('part: "saved" is not a saved part.');
+    if (saved?.kind === 'nose') return this.addNose(saved, args);
     const kind = saved ? saved.kind : args.part;
     if (!isPartKind(kind)) throw new StepError('part: "part" must be head, torso, arm, hand, leg or foot.');
     if (saved && args.part !== undefined && args.part !== kind) throw new StepError(`part: "${saved.name}" is a ${kind}, not a ${String(args.part)}.`);
@@ -489,7 +503,7 @@ export class Engine {
       if (!isHandSide(side)) throw new StepError('part: "side" is left, right or both.');
       const plain = (mesh: RawMesh): PlacedPart => ({ mesh, expressions: [] });
       if (saved) {
-        build = (raw, at, share) => placePart(raw, at, saved, k, share);
+        build = (raw, at, share) => placePart(raw, at, saved as SavedPart & { kind: PartKind }, k, share);
       } else if (kind === 'head') {
         const style = args.style ?? 'realistic';
         if (!isHeadStyle(style)) throw new StepError('part: a head\'s "style" is realistic or cartoon.');
@@ -511,7 +525,7 @@ export class Engine {
         if (!isHandStyle(style)) throw new StepError('part: a hand\'s "style" is relaxed or open.');
         build = (raw, at) => plain(buildHand(raw, at as HandSlot, style));
       }
-      found = findPartSlots(mesh, before.rig, anchors, kind, side);
+      found = findPartSlots(mesh, before.rig, anchors, kind, side, before.regions.get(PART_REGIONS.head) ?? null);
     } catch (err) {
       if (err instanceof PartError) throw new StepError(err.message);
       throw err;
@@ -559,6 +573,74 @@ export class Engine {
     if (rig?.weights) rig = { ...rig, weights: autoSkin(next, rig) };
     this.state = { ...before, mesh: next, rig, regions, expressions, anchors: placed };
     return { kind: 'model', model: before, bytes: (before.mesh?.byteSize ?? 0) + next.byteSize };
+  }
+
+  /**
+   * A saved nose onto this face: more clay in the middle of the face where it
+   * is too coarse for the nose, then the face there takes the nose's shape.
+   */
+  private addNose(saved: SavedPart, args: Record<string, unknown>): UndoRecord {
+    if (args.part !== undefined && args.part !== 'nose') throw new StepError(`part: "${saved.name}" is a nose, not a ${String(args.part)}.`);
+    if (args.style !== undefined) throw new StepError('part: a saved part has no "style".');
+    if (args.side !== undefined) throw new StepError('part: a nose has no "side".');
+    const mesh = this.requireMesh('part');
+    const before = this.state;
+    if (before.editing) throw new StepError(`You are sculpting the expression "${before.editing.name}". Tap Done (expression.done()) first.`);
+    let rig = before.rig;
+    let regions = new Map(before.regions);
+    let expressions = before.expressions;
+    let cur = mesh;
+    try {
+      const nose = unpackNose(saved.data);
+      const finer = (passes: number) => {
+        for (let pass = 0; pass < passes; pass++) {
+          const marked = coarseNoseTriangles(cur, rig, nose, regions.get(PART_REGIONS.head) ?? null);
+          if (!marked) break;
+          const raw = cur.refine(marked);
+          const oldV = cur.vertexCount, parents = raw.parents!;
+          if (rig?.weights) rig = { ...rig, weights: subdivideWeights(rig.weights, rig.names.length, oldV, parents) };
+          regions = new Map([...regions].map(([key, m]) => [key, subdivideMask(m, oldV, parents)]));
+          expressions = expressions.map((e) => ({ name: e.name, delta: subdivideDelta(e.delta, oldV, parents) }));
+          if (cur !== mesh) cur.dispose();
+          cur = new SculptMesh(raw);
+        }
+      };
+      finer(3);
+      // The old nose goes, with anything hidden in it, and the hole is closed flat and split up small.
+      const cleared = clearNose(cur, rig, nose, regions.get(PART_REGIONS.head) ?? null);
+      if (cleared) {
+        const { map, count, parents } = cleared;
+        if (rig?.weights) {
+          const B = rig.names.length;
+          rig = { ...rig, weights: subdivideWeights(carryThroughCut(rig.weights, B, map, count), B, count, parents) };
+        }
+        regions = new Map([...regions].map(([key, m]) => [key, subdivideMask(carryThroughCut(m, 1, map, count), count, parents)]));
+        expressions = expressions.map((e) => ({ name: e.name, delta: subdivideDelta(carryThroughCut(e.delta, 3, map, count), count, parents) }));
+        if (cur !== mesh) cur.dispose();
+        cur = new SculptMesh(cleared.raw);
+        finer(3);
+      }
+      // Where two sheets of the surface touch on the nose, each gets points of its own (laid out flat, it would fold).
+      const unpinched = unpinchNose(cur, rig, nose, regions.get(PART_REGIONS.head) ?? null);
+      if (unpinched) {
+        const oldV = cur.vertexCount, parents = unpinched.parents!;
+        if (rig?.weights) rig = { ...rig, weights: subdivideWeights(rig.weights, rig.names.length, oldV, parents) };
+        regions = new Map([...regions].map(([key, m]) => [key, subdivideMask(m, oldV, parents)]));
+        expressions = expressions.map((e) => ({ name: e.name, delta: subdivideDelta(e.delta, oldV, parents) }));
+        if (cur !== mesh) cur.dispose();
+        cur = new SculptMesh(unpinched);
+      }
+      const { raw, mask } = placeNose(cur, rig, nose, regions.get(PART_REGIONS.head) ?? null);
+      if (cur !== mesh) cur.dispose();
+      cur = mesh;
+      regions.set(NOSE_REGION, mask);
+      this.state = { ...before, mesh: new SculptMesh(raw), rig, regions, expressions };
+    } catch (err) {
+      if (cur !== mesh) cur.dispose();
+      if (err instanceof NoseError) throw new StepError(err.message);
+      throw err;
+    }
+    return { kind: 'model', model: before, bytes: (before.mesh?.byteSize ?? 0) + this.state.mesh!.byteSize };
   }
 
   private expressionIndex(name: unknown, cmd: string): number {

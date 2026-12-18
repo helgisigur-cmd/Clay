@@ -197,7 +197,7 @@ export class Viewport {
   private refreshGuides(): void {
     let info: GuideInfo | null = null;
     try {
-      info = this.guides.update(this.clay.model.mesh, this.clay.model.rig, this._guide);
+      info = this.guides.update(this.clay.model.mesh, this.clay.model.rig, this._guide, this.clay.model.regions.get('head') ?? null);
     } catch {
       this.guides.clear();
     }

@@ -62,11 +62,11 @@ const smoothstep = (e0: number, e1: number, x: number) => {
  * A starting expression: the features found by the proportion rules, moved
  * the way faces usually move. It is a rough start; sculpt it from there.
  */
-export function starterDelta(mesh: SculptMesh, rig: Rig | null, start: ExpressionStart): Float32Array {
+export function starterDelta(mesh: SculptMesh, rig: Rig | null, start: ExpressionStart, head: Uint8Array | null = null): Float32Array {
   const V = mesh.vertexCount;
   const delta = new Float32Array(V * 3);
   if (start === 'blank') return delta;
-  const frame = headFrame(mesh, rig);
+  const frame = headFrame(mesh, rig, head);
   const face = faceGuide(mesh, frame, 'realistic');
   const H = frame.crown - frame.chin;
   const W = frame.width;

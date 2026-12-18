@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import { areaBox, areaEdgeLength, areaTriangles, type Area } from './area';
 import { exportGlb } from './exportGlb';
-import { PART_REGIONS, PART_STYLES, isPartKind, type PartKind } from './parts';
-import { MemoryLibrary, isSavedPart, partOnly, type PartLibrary, type SavedPart } from './library';
+import { PART_REGIONS, PART_STYLES } from './parts';
+import { MemoryLibrary, isLibraryKind, isSavedPart, partOnly, type LibraryKind, type PartLibrary, type SavedPart } from './library';
+import { NOSE_REGION } from './nose';
 import { EXPRESSION_STARTS, EXPRESSION_START_IDS, isExpressionStart, type Expression } from './expressions';
 import { gameReady, groundOffset, type ReadyIssue, type ReadyLevel, type ReadyReport } from './gameReady';
 import { TOOLS, isTool, quantize, type PathPoint, type Stroke, type Tool } from './mesh/brushes';
@@ -99,7 +100,7 @@ export class Clay {
   }
 
   /** Take a part off the figure as a saved part (it does not change the model). */
-  savePart(kind: PartKind, side: 'left' | 'right', name: string): SavedPart {
+  savePart(kind: LibraryKind, side: 'left' | 'right', name: string): SavedPart {
     try {
       return this.engine.savePart(kind, side, name);
     } catch (err) {
@@ -1280,7 +1281,7 @@ const list: CommandDef[] = [
       '"left_foot", "right_foot", "torso", "left_arm", "right_arm", "left_leg", "right_leg") for Close-up. A new head starts without ' +
       'expressions. A torso and arms need the arms held out (T-pose). Put arms and legs on before hands and feet: these then fit the new wrists and ankles. ' +
       'saved="name" puts on one of your own parts from the library instead (see part.save); it is sized to this figure, mirrored ' +
-      'for the other side, and fitted where it joins. A saved head keeps its expressions.',
+      'for the other side, and fitted where it joins. A saved head keeps its expressions. A saved nose replaces the face\'s nose (the rest of the face stays).',
     usage: 'part.add("head", style="realistic")  part.add("hand", style="relaxed", side="both")  part.add("foot", style="boot")  part.add("torso", style="feminine")  part.add("arm", style="strong")  part.add("leg", style="lean", side="left")  part.add(saved="Grumpy head")',
     params: ['part', 'style', 'side'],
     run(clay, args) {
@@ -1303,9 +1304,10 @@ const list: CommandDef[] = [
       } else {
         out.part = part;
       }
-      if (!['head', 'torso', 'arm', 'hand', 'leg', 'foot'].includes(String(part))) throw new CommandError(`${cmd}: "part" must be head, torso, arm, hand, leg or foot.`);
+      if (part === 'nose' && args.saved === undefined) throw new CommandError(`${cmd}: a nose comes from your library: save one first (part.save("nose", name=...)), then part.add(saved="name").`);
+      if (!['head', 'torso', 'arm', 'hand', 'leg', 'foot', 'nose'].includes(String(part))) throw new CommandError(`${cmd}: "part" must be head, torso, arm, hand, leg or foot.`);
       if (args.style !== undefined) out.style = args.style;
-      if ((part === 'head' || part === 'torso') && args.side !== undefined) throw new CommandError(`${cmd}: a ${String(part)} has no side.`);
+      if ((part === 'head' || part === 'torso' || part === 'nose') && args.side !== undefined) throw new CommandError(`${cmd}: a ${String(part)} has no side.`);
       if (args.side !== undefined) out.side = args.side;
       clay.pushStep({ cmd, args: out });
       return partSummary(clay);
@@ -1316,17 +1318,18 @@ const list: CommandDef[] = [
     summary:
       'Save a part of the figure to your library, to put on other figures (part.add(saved=...)): the head, torso, or one hand, ' +
       'foot, arm or leg (side left or right; default left). It takes the part\'s region if it was put on, or else what is in its ' +
-      'slot, with its paint and (a head) its expressions. The same name replaces the old part. The model does not change.',
-    usage: 'part.save("head", name="Grumpy head")  part.save("hand", side="right", name="Claw")',
+      'slot, with its paint and (a head) its expressions. A nose is kept as its shape on the face (no paint): put on another head, ' +
+      'it takes the old nose\'s place, in the classic spot, sized to that head (region "nose"). The same name replaces the old part. The model does not change.',
+    usage: 'part.save("head", name="Grumpy head")  part.save("nose", name="Roman nose")  part.save("hand", side="right", name="Claw")',
     params: ['part', 'name', 'side'],
     run(clay, args) {
       const cmd = 'part.save';
       unknownKeys(cmd, args, ['part', 'name', 'side']);
       requireModel(clay, cmd);
       const kind = args.part;
-      if (!isPartKind(kind)) throw new CommandError(`${cmd}: "part" must be head, torso, arm, hand, leg or foot.`);
+      if (!isLibraryKind(kind)) throw new CommandError(`${cmd}: "part" must be head, nose, torso, arm, hand, leg or foot.`);
       const side = args.side ?? 'left';
-      if ((kind === 'head' || kind === 'torso') && args.side !== undefined) throw new CommandError(`${cmd}: a ${kind} has no side.`);
+      if ((kind === 'head' || kind === 'torso' || kind === 'nose') && args.side !== undefined) throw new CommandError(`${cmd}: a ${kind} has no side.`);
       if (side !== 'left' && side !== 'right') throw new CommandError(`${cmd}: "side" is left or right.`);
       const name = typeof args.name === 'string' ? args.name.trim() : '';
       if (!name || name.length > 40) throw new CommandError(`${cmd}: give the part a "name" (1 to 40 letters).`);
@@ -1814,7 +1817,7 @@ export function describe(clay: Clay): Description {
 }
 
 function partSummary(clay: Clay): { parts: string[]; triangles: number } {
-  const parts = Object.values(PART_REGIONS).filter((r) => clay.model.regions.has(r));
+  const parts = [...Object.values(PART_REGIONS), NOSE_REGION].filter((r) => clay.model.regions.has(r));
   return { parts, triangles: clay.model.triangles };
 }
 

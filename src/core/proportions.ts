@@ -86,7 +86,55 @@ export const BODY_MARKS: { heads: number; label: string }[] = [
 ];
 
 /** Find the head: from the Head bone if the model has skin weights, else by looking for the neck. */
-export function headFrame(mesh: SculptMesh, rig: Rig | null = null): HeadFrame {
+export function headFrame(mesh: SculptMesh, rig: Rig | null = null, head: Uint8Array | null = null): HeadFrame {
+  const found = shapeFrame(mesh, rig);
+  if (found.source !== 'whole' || !head) return found;
+  return regionFrame(mesh, head) ?? found;
+}
+
+/**
+ * The head from its region (a head put on from Body parts), when the shape
+ * alone does not show the neck (a big neck, or ears down beside it): the
+ * region narrows from the jaw into the neck, which keeps one width down to
+ * where it was cut. The chin is where it has nearly narrowed to that.
+ */
+function regionFrame(mesh: SculptMesh, head: Uint8Array): HeadFrame | null {
+  const p = mesh.positions, V = Math.min(mesh.vertexCount, head.length);
+  let top = -Infinity, bottom = Infinity, cx = 0, n = 0;
+  for (let v = 0; v < V; v++) {
+    if (!head[v]) continue;
+    top = Math.max(top, p[v * 3 + 1]);
+    bottom = Math.min(bottom, p[v * 3 + 1]);
+    cx += p[v * 3];
+    n++;
+  }
+  if (n < 50 || top <= bottom) return null;
+  cx /= n;
+  const bins = 60, step = (top - bottom) / bins;
+  const width = new Float32Array(bins).fill(-1);
+  for (let v = 0; v < V; v++) {
+    if (!head[v]) continue;
+    const b = Math.min(bins - 1, Math.floor((top - p[v * 3 + 1]) / step));
+    width[b] = Math.max(width[b], Math.abs(p[v * 3] - cx));
+  }
+  for (let b = 1; b < bins; b++) if (width[b] < 0) width[b] = width[b - 1];
+  let widest = 0;
+  for (let b = 0; b < bins * 0.7; b++) if (width[b] > width[widest]) widest = b;
+  let neck = Infinity;
+  for (let b = widest; b < bins; b++) neck = Math.min(neck, width[b]);
+  let chinBin = bins - 1;
+  for (let b = widest; b < bins; b++) {
+    if (width[b] <= neck * 1.15) { chinBin = b; break; }
+  }
+  const chin = top - chinBin * step;
+  const hb = new THREE.Box3();
+  const q = new THREE.Vector3();
+  for (let v = 0; v < V; v++) if (head[v] && p[v * 3 + 1] >= chin) hb.expandByPoint(q.fromArray(p, v * 3));
+  if (hb.isEmpty()) return null;
+  return frameFromBox(hb, 'neck', chin);
+}
+
+function shapeFrame(mesh: SculptMesh, rig: Rig | null): HeadFrame {
   const box = mesh.bounds();
   const p = mesh.positions;
   const V = mesh.vertexCount;

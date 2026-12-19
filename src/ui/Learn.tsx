@@ -985,6 +985,48 @@ export const GUIDES: Guide[] = [
       },
     ],
   },
+  {
+    id: 'eyes',
+    kind: 'technique',
+    title: 'Eyes that blink and look',
+    blurb: 'Put loose eyeballs and lids in a head, then make it blink, wink and look around.',
+    steps: [
+      figureStep,
+      {
+        text: 'Real eyes are balls that turn in their sockets, with lids that slide over them. In a game the balls turn with eye bones (or a Look expression) and the lids close with a Blink expression.',
+        show: [],
+        pic: () => <FaceFrontPic />,
+      },
+      { text: 'Tap Body parts… on the right.', show: ['bodyparts'], done: (c) => c.panel === 'bodyparts' || c.clay.model.regions.has('left_eye') },
+      {
+        text: 'A ready-made head has round eyes in its sockets to start from. Keep Head picked on the map and tap Put on (or skip this if your head has eyes already).',
+        show: ['part-put-on'],
+        done: (c) => c.clay.model.regions.has('head') || c.clay.model.regions.has('left_eye'),
+      },
+      { text: 'Tap the two little eyes on the map.', show: ['map-eyes'], done: (c) => c.clay.model.regions.has('left_eye') || !!document.querySelector('[data-guide="eyes-add"]') },
+      {
+        text: 'Pick an iris colour and tap Put in eyes. The skin round each eye becomes the lids, with an almond-shaped opening, and a glossy ball goes in behind.',
+        show: ['eyes-add'],
+        done: (c) => c.clay.model.regions.has('left_eye'),
+      },
+      { text: 'Now tap Expressions… on the right.', show: ['expressions'], done: (c) => c.panel === 'expressions' || c.clay.model.expressions.length > 0 },
+      {
+        text: 'Under Eyes, tap Blink. The lids turn about the middle of each eye, so they slide down over the balls. Move its slider to see it close.',
+        show: ['expr-new-blink'],
+        done: (c) => c.clay.model.expressions.some((e) => e.name.startsWith('Blink')),
+      },
+      {
+        text: 'Tap Look left. Only the balls turn. With Look left, right, up and down the game can make the eyes follow something.',
+        show: ['expr-new-look_left'],
+        done: (c) => c.clay.model.expressions.some((e) => e.name.startsWith('Look')),
+      },
+      {
+        text: 'Squint (lower lids up) goes with a smile; Wide goes with surprise. Mix them with the sliders. In Bones, the Human skeleton now has LeftEye and RightEye too.',
+        show: ['expr-new-squint'],
+        done: (c) => c.clay.model.expressions.length >= 3,
+      },
+    ],
+  },
 ];
 
 const GUIDE_KEY = 'clay.guide';

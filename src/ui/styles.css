@@ -719,6 +719,11 @@ button.on { border-color: var(--accent); color: var(--accent); }
 .map-spot.done circle, .map-spot.done path, .map-spot.done rect, .map-spot.done ellipse { fill: #2f4a35; stroke: var(--green); }
 .map-spot.on circle, .map-spot.on path, .map-spot.on rect, .map-spot.on ellipse { stroke: var(--accent); stroke-width: 3.5; }
 .map-spot:focus-visible { outline: none; }
+.map-spot[data-guide="map-eyes"] circle { stroke-width: 1.5; }
+.iris-row { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+.iris-choice { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 4px 10px; }
+.iris-choice.on { outline: 2px solid var(--accent); }
+.iris-dot { width: 16px; height: 16px; border-radius: 50%; border: 2px solid #efe9df; box-shadow: inset 0 0 0 3px rgba(0,0,0,0.25); }
 /* An invisible tap area over a spot and its label. */
 .map-spot rect.hit, .map-spot.on rect.hit, .map-spot.done rect.hit, .map-spot:focus-visible rect.hit { fill: transparent; stroke: none; }
 .map-spot:focus-visible circle, .map-spot:focus-visible path, .map-spot:focus-visible rect, .map-spot:focus-visible ellipse { stroke: var(--accent); stroke-dasharray: 3 2; }

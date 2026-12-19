@@ -2,6 +2,7 @@ import { useEffect, useState } from 'preact/hooks';
 import type { Clay } from '../core/clay';
 import { EXPRESSION_STARTS, EXPRESSION_START_IDS, type ExpressionStart } from '../core/expressions';
 import { ExpressionPic } from './Pictures';
+import { EYE_REGIONS } from '../core/eyes';
 
 type Act = (fn: () => unknown, success?: string) => void;
 
@@ -27,6 +28,7 @@ export function ExpressionsPanel({ clay, act, low = false, onSculpt, onClose }: 
   onClose(): void;
 }) {
   const { expressions, editing, mesh } = clay.model;
+  const hasEyes = clay.model.regions.has(EYE_REGIONS.left) || clay.model.regions.has(EYE_REGIONS.right);
   const mix = clay.expressionMix;
   const [renaming, setRenaming] = useState<{ name: string; to: string } | null>(null);
   // The preview is only a view: put the neutral face back when the panel closes.
@@ -128,12 +130,26 @@ export function ExpressionsPanel({ clay, act, low = false, onSculpt, onClose }: 
             )}
             <h3 class="expr-h">New expression</h3>
             <div class="expr-starts" role="group" aria-label="Start from">
-              {EXPRESSION_START_IDS.map((id) => (
+              {EXPRESSION_START_IDS.filter((id) => !EXPRESSION_STARTS[id].eyes).map((id) => (
                 <button key={id} data-guide={`expr-new-${id}`} title={EXPRESSION_STARTS[id].hint} onClick={() => create(id)}>
                   {EXPRESSION_STARTS[id].label}
                 </button>
               ))}
             </div>
+            <h3 class="expr-h">Eyes</h3>
+            {hasEyes ? (
+              <div class="expr-starts" role="group" aria-label="Eyes">
+                {EXPRESSION_START_IDS.filter((id) => EXPRESSION_STARTS[id].eyes).map((id) => (
+                  <button key={id} data-guide={`expr-new-${id}`} title={EXPRESSION_STARTS[id].hint} onClick={() => create(id)}>
+                    {EXPRESSION_STARTS[id].label}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <p class="small muted">
+                Blink, Wink, Squint, Wide and Look need eyes that move. Put them in first: Body parts → Eyes.
+              </p>
+            )}
             <p class="small muted">
               Each start is made from where the face's eyes, nose and mouth are (the same rules as Proportions), so it is a rough
               first try. Tap Sculpt to make it yours.
@@ -144,6 +160,7 @@ export function ExpressionsPanel({ clay, act, low = false, onSculpt, onClose }: 
               <ul class="rules">
                 <li><strong>Sculpt the neutral face first.</strong> An expression stores how far each point moves; if you reshape the face a lot afterwards, make the expressions again.</li>
                 <li><strong>Faces move in a few places:</strong> the brows, the eyelids, the cheeks and the mouth with the jaw. The nose, ears and skull stay still.</li>
+                <li><strong>Eyes that move</strong> (Body parts → Eyes) add Blink, Wink, Squint, Wide and Look. The lids turn about the eye's centre, so they slide over the ball; Look turns the balls. In the game, eye bones (LeftEye, RightEye) can turn the eyes too.</li>
                 <li><strong>A smile is in the cheeks too.</strong> The corners go up and back, the cheeks push up and the lower eyelids narrow.</li>
                 <li><strong>For talking,</strong> a few mouth shapes are enough: Mouth open (A), Ee, Oo, plus closed lips for M, B and P (the neutral face).</li>
                 <li><strong>Keep the sides even</strong> with Symmetry on; turn it off for a lopsided grin or one raised brow.</li>

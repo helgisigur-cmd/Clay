@@ -4,6 +4,7 @@ import { exportGlb } from './exportGlb';
 import { PART_REGIONS, PART_STYLES } from './parts';
 import { MemoryLibrary, isLibraryKind, isSavedPart, partOnly, type LibraryKind, type PartLibrary, type SavedPart } from './library';
 import { EAR_REGIONS, NOSE_REGION } from './features';
+import { EYE_REGIONS, IRIS_NAMES, irisHex } from './eyes';
 import { EXPRESSION_STARTS, EXPRESSION_START_IDS, isExpressionStart, type Expression } from './expressions';
 import { gameReady, groundOffset, type ReadyIssue, type ReadyLevel, type ReadyReport } from './gameReady';
 import { TOOLS, isTool, quantize, type PathPoint, type Stroke, type Tool } from './mesh/brushes';
@@ -1370,6 +1371,26 @@ const list: CommandDef[] = [
     },
   },
   {
+    name: 'eyes.add',
+    summary:
+      'Eyes that move: lids are shaped round each eye (an almond-shaped opening) and a loose, glossy eyeball with an iris and pupil goes ' +
+      'in each socket. Round eyes already sculpted are used; on a plain head the eyes go where the proportion rules put them. ' +
+      'A human skeleton gets LeftEye and RightEye bones. Then the Blink, Wink, Squint, Wide and Look expressions can be made. ' +
+      `With eyes already in, this only changes the iris colour. iris: ${IRIS_NAMES.join(', ')} or a colour like "#4a7a9a".`,
+    usage: 'eyes.add(iris="blue")',
+    params: ['iris'],
+    run(clay, args) {
+      const cmd = 'eyes.add';
+      unknownKeys(cmd, args, ['iris']);
+      requireModel(clay, cmd);
+      const iris = args.iris ?? 'brown';
+      if (!irisHex(iris)) throw new CommandError(`${cmd}: "iris" must be ${IRIS_NAMES.join(', ')} or a colour like "#4a7a9a".`);
+      const had = clay.model.regions.has(EYE_REGIONS.left);
+      clay.pushStep({ cmd, args: { iris } });
+      return { ...partSummary(clay), eyes: had ? 'recoloured' : 'added', iris };
+    },
+  },
+  {
     name: 'part.fuse',
     summary:
       'Melt the joins: where parts go into each other (a head on a neck, a hand on an arm), the surfaces are joined into one ' +
@@ -1822,7 +1843,7 @@ export function describe(clay: Clay): Description {
 }
 
 function partSummary(clay: Clay): { parts: string[]; triangles: number } {
-  const parts = [...Object.values(PART_REGIONS), NOSE_REGION, ...Object.values(EAR_REGIONS)].filter((r) => clay.model.regions.has(r));
+  const parts = [...Object.values(PART_REGIONS), NOSE_REGION, ...Object.values(EAR_REGIONS), ...Object.values(EYE_REGIONS)].filter((r) => clay.model.regions.has(r));
   return { parts, triangles: clay.model.triangles };
 }
 
@@ -1886,6 +1907,8 @@ export function stepLabel(step: Step): string {
       return `${step.args.mode === 'remove' ? 'Less' : 'More'} ${String(step.args.bone)}`;
     case 'part.fuse':
       return 'Melt joins';
+    case 'eyes.add':
+      return `Eyes (${String(step.args.iris ?? 'brown')})`;
     case 'part.add': {
       const a = step.args;
       if (isSavedPart(a.saved)) {

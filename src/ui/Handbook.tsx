@@ -132,8 +132,11 @@ export function Handbook() {
           <li><strong>A smile lives in the cheeks:</strong> the mouth corners go up and back, the cheeks push up, the lower eyelids narrow.</li>
           <li><strong>Talking needs few shapes:</strong> Mouth open (A), Ee, Oo, and closed lips (the neutral face) for M, B and P.</li>
           <li><strong>Keep them separate:</strong> a smile and raised brows as two expressions mix into surprise-and-joy in the game.</li>
+          <li><strong>Eyes are balls in sockets.</strong> The lids wrap round the ball, a little above it, and close by turning about the eye's centre: the upper lid travels most of the way, the lower lid a third.</li>
+          <li><strong>The upper lid rests on the iris</strong> and covers a sliver of its top; the lower lid just touches its bottom. White showing above the iris reads as surprise or fear (Wide).</li>
+          <li><strong>The lids follow the gaze:</strong> looking down, the upper lid comes down with the eye. A real smile narrows the eyes from below (Squint).</li>
         </ul>
-        <p class="small">Tool: <em>Expressions…</em> (Sculpt and Close-up). Lesson: <em>Expressions: a face that talks</em>.</p>
+        <p class="small">Tool: <em>Expressions…</em> (Sculpt and Close-up); eyes that move: <em>Body parts… → Eyes</em>. Lessons: <em>Expressions: a face that talks</em>, <em>Eyes that blink and look</em>.</p>
       </Section>
 
       <Section title="8. Which tool for what">

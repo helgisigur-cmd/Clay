@@ -12,7 +12,9 @@ import {
   FeatureError, clearFeature, coarseFeatureTriangles, featureRegion, featureView, packFeature, placeFeature, planFeature, readFeature,
   turnRaw, unpackFeature, unpinchFeature, type FeatureKind, type FeatureSide,
 } from './features';
-import { isExpressionName, isExpressionStart, starterDelta, subdivideDelta, type Expression } from './expressions';
+import { EYE_REGIONS, EyeError, coarseEyeTriangles, eyeDelta, type EyeStart, eyeball, eyeMask, eyesOf, findEyes, irisHex, pinEyes, repaintEye, shapeLids, skinWithEyes, withEyeBones } from './eyes';
+import { headFrame } from './proportions';
+import { EXPRESSION_STARTS, isExpressionName, isExpressionStart, starterDelta, subdivideDelta, type Expression } from './expressions';
 import { Stroke, isTool, type PathPoint, type StrokeOptions } from './mesh/brushes';
 import {
   PRESETS, PRESET_NAMES, PaintStroke, applyWear, cleanRecipe, fillPart, isHexColor, isPresetName, isWearEffect, paintAll, paintMask, partMask,
@@ -20,7 +22,7 @@ import {
 } from './mesh/paint';
 import { SculptMesh, type Delta, type PaintDelta } from './mesh/SculptMesh';
 import {
-  WeightStroke, autoSkin, boneIndex, cloneRig, fitJoints, isTemplateName, makeRig, moveJoint, revertWeights, subdivideWeights,
+  WeightStroke, boneIndex, cloneRig, fitJoints, isTemplateName, makeRig, moveJoint, revertWeights, subdivideWeights,
   type Rig, type WeightDelta, type WeightStrokeOptions,
 } from './rig';
 import {
@@ -296,7 +298,12 @@ export class Engine {
         const mesh = this.requireMesh('bones');
         const t = step.args.template;
         if (t !== 'none' && !isTemplateName(t)) throw new StepError(`bones: unknown template "${String(t)}".`);
-        return this.setRig(t === 'none' ? null : makeRig(t, mesh.bounds()));
+        if (t === 'none') return this.setRig(null);
+        let rig = makeRig(t, mesh.bounds());
+        // Eyes already in: a human skeleton gets eye bones for them.
+        const eyes = eyesOf(mesh, this.state.regions, null);
+        if (eyes.length) rig = withEyeBones(rig, eyes);
+        return this.setRig(rig);
       }
       case 'bones.move': {
         const rig = this.requireRig('move');
@@ -307,7 +314,7 @@ export class Engine {
         return this.setRig(fitJoints(this.requireMesh('fit'), this.requireRig('fit')));
       case 'bones.autoskin': {
         const rig = this.requireRig('auto-skin');
-        return this.setRig({ ...rig, weights: autoSkin(this.requireMesh('auto-skin'), rig), stale: false });
+        return this.setRig({ ...rig, weights: skinWithEyes(this.requireMesh('auto-skin'), rig, this.state.regions), stale: false });
       }
       case 'bones.paint': {
         const stroke = this.beginWeightStroke(weightStrokeOptions(step.args));
@@ -316,6 +323,8 @@ export class Engine {
       }
       case 'part.fuse':
         return this.fuseParts();
+      case 'eyes.add':
+        return this.addEyes(step.args);
       case 'part.add':
         return this.addPart(step.args);
       case 'expression.new': {
@@ -325,7 +334,16 @@ export class Engine {
         if (this.state.expressions.some((e) => e.name.toLowerCase() === name.toLowerCase())) throw new StepError(`expression: there is already one called "${name}".`);
         const start = step.args.start ?? 'blank';
         if (!isExpressionStart(start)) throw new StepError(`expression: unknown starting point "${String(start)}".`);
-        const delta = starterDelta(mesh, this.state.rig, start, this.state.regions.get(PART_REGIONS.head) ?? null);
+        let delta: Float32Array;
+        const regions = this.state.regions;
+        const head = regions.get(PART_REGIONS.head) ?? null;
+        if (EXPRESSION_STARTS[start].eyes) {
+          const eyes = eyesOf(mesh, regions, headFrame(mesh, this.state.rig, head));
+          if (!eyes.length) throw new StepError(`expression: "${EXPRESSION_STARTS[start].label}" needs eyes that move. Put them in first: Body parts → Eyes (eyes.add()).`);
+          delta = eyeDelta(mesh, regions, eyes, start as EyeStart);
+        } else {
+          delta = starterDelta(mesh, this.state.rig, start, head, eyeMask(regions));
+        }
         return this.setExpressions([...this.state.expressions, { name, delta }]);
       }
       case 'expression.rename': {
@@ -433,13 +451,28 @@ export class Engine {
     return { rig: rig ? { ...rig, weights } : null, regions, expressions };
   }
 
-  /** Put a ready-made head or hands on the figure, where its own were. */
+  /** Melt the joins between parts (the eyeballs stay loose). */
   private fuseParts(): UndoRecord {
     const mesh = this.requireMesh('part.fuse');
     const before = this.state;
     const box = mesh.bounds();
     const k = (box.max.y - box.min.y) / 1.75;
-    const old = mesh.copyRaw();
+    let old = mesh.copyRaw();
+    const V0 = mesh.vertexCount;
+    let regionsIn = before.regions;
+    let expressionsIn = before.expressions;
+    // The eyeballs are set aside, then put back as they were.
+    const eyes = eyeMask(before.regions);
+    let ball: { raw: RawMesh; map: Int32Array; count: number } | null = null;
+    if (eyes) {
+      const rest = cutAway(old, (_, v) => eyes[v] === 1, 0.5);
+      const only = cutAway(old, (_, v) => eyes[v] === 0, 0.5);
+      ball = { raw: only.raw, map: only.map, count: only.raw.positions.length / 3 };
+      const n = rest.raw.positions.length / 3;
+      regionsIn = new Map([...before.regions].map(([key, m]) => [key, carryThroughCut(m, 1, rest.map, n)]));
+      expressionsIn = before.expressions.map((e) => ({ name: e.name, delta: carryThroughCut(e.delta, 3, rest.map, n) }));
+      old = rest.raw;
+    }
     let fused;
     try {
       fused = fuseMesh(old, { cell: 0.004 * k, width: 0.024 * k });
@@ -447,12 +480,101 @@ export class Engine {
       if (err instanceof FuseError) throw new StepError(err.message);
       throw err;
     }
+    let raw = fused.raw;
     const regions = new Map<string, Uint8Array>();
-    for (const [name, m] of before.regions) regions.set(name, carryThroughFuse(m, 1, old.index, fused.map));
-    const expressions = before.expressions.map((e) => ({ name: e.name, delta: carryThroughFuse(e.delta, 3, old.index, fused.map) }));
-    const next = new SculptMesh(fused.raw);
+    for (const [name, m] of regionsIn) regions.set(name, carryThroughFuse(m, 1, old.index, fused.map));
+    let expressions = expressionsIn.map((e) => ({ name: e.name, delta: carryThroughFuse(e.delta, 3, old.index, fused.map) }));
+    if (ball) {
+      const kept = raw.positions.length / 3;
+      raw = appendPart(raw, ball.raw);
+      const total = kept + ball.count;
+      const grow = <T extends Float32Array | Uint8Array>(arr: T, stride: number, from: T): T => {
+        const out = new (arr.constructor as { new(n: number): T })(total * stride);
+        out.set(arr);
+        for (let v = 0; v < V0; v++) {
+          const m = ball!.map[v];
+          if (m >= 0) for (let j = 0; j < stride; j++) out[(kept + m) * stride + j] = from[v * stride + j];
+        }
+        return out;
+      };
+      for (const [name, m] of regions) regions.set(name, grow(m, 1, before.regions.get(name)!));
+      expressions = expressions.map((e, i) => ({ name: e.name, delta: grow(e.delta, 3, before.expressions[i].delta) }));
+    }
+    const next = new SculptMesh(raw);
     let rig = before.rig;
-    if (rig?.weights) rig = { ...rig, weights: autoSkin(next, rig) };
+    if (rig?.weights) rig = { ...rig, weights: skinWithEyes(next, rig, regions) };
+    this.state = { ...before, mesh: next, rig, regions, expressions };
+    return { kind: 'model', model: before, bytes: (before.mesh?.byteSize ?? 0) + next.byteSize };
+  }
+
+  /**
+   * Eyes that move: lids shaped round each eye and a loose, painted ball in
+   * each socket. With eyes already in, only the iris colour changes.
+   */
+  private addEyes(args: Record<string, unknown>): UndoRecord {
+    const mesh = this.requireMesh('eyes');
+    const before = this.state;
+    if (before.editing) throw new StepError(`You are sculpting the expression "${before.editing.name}". Tap Done (expression.done()) first.`);
+    const iris = irisHex(args.iris ?? 'brown');
+    if (!iris) throw new StepError('eyes: "iris" is brown, blue, green, grey, hazel or a colour like "#4a7a9a".');
+    const head = before.regions.get(PART_REGIONS.head) ?? null;
+    const have = eyesOf(mesh, before.regions, headFrame(mesh, before.rig, head));
+    if (have.length) {
+      const raw = mesh.copyRaw();
+      for (const eye of have) raw.colors = repaintEye(raw.positions, raw.colors!, before.regions.get(EYE_REGIONS[eye.side])!, eye, iris);
+      const next = new SculptMesh(raw);
+      this.state = { ...before, mesh: next };
+      return { kind: 'model', model: before, bytes: (before.mesh?.byteSize ?? 0) + next.byteSize };
+    }
+    let found;
+    try {
+      found = findEyes(mesh, before.rig, head);
+    } catch (err) {
+      if (err instanceof EyeError) throw new StepError(err.message);
+      throw err;
+    }
+    const eyes = found.eyes;
+    let rig = before.rig;
+    let regions = new Map(before.regions);
+    let expressions = before.expressions;
+    let cur = mesh;
+    // Finer clay round the eyes, finer still along the lids' edges.
+    for (const fine of [false, false, false, true, true]) {
+      const marked = coarseEyeTriangles(cur, eyes, regions.get(PART_REGIONS.head) ?? null, fine);
+      if (!marked) continue;
+      const raw = cur.refine(marked);
+      const oldV = cur.vertexCount, parents = raw.parents!;
+      if (rig?.weights) rig = { ...rig, weights: subdivideWeights(rig.weights, rig.names.length, oldV, parents) };
+      regions = new Map([...regions].map(([key, m]) => [key, subdivideMask(m, oldV, parents)]));
+      expressions = expressions.map((e) => ({ name: e.name, delta: subdivideDelta(e.delta, oldV, parents) }));
+      if (cur !== mesh) cur.dispose();
+      cur = new SculptMesh(raw);
+    }
+    let raw = cur.copyRaw();
+    const shaped = shapeLids(cur, eyes, regions.get(PART_REGIONS.head) ?? null);
+    raw.positions = shaped;
+    raw.base = shaped.slice();
+    if (cur !== mesh) cur.dispose();
+    for (const eye of eyes) {
+      const kept = raw.positions.length / 3;
+      raw = appendPart(raw, eyeball(eye, iris));
+      const total = raw.positions.length / 3;
+      const grow = <T extends Float32Array | Uint8Array>(arr: T, stride: number): T => {
+        const out = new (arr.constructor as { new(n: number): T })(total * stride);
+        out.set(arr);
+        return out;
+      };
+      regions = new Map([...regions].map(([key, m]) => [key, grow(m, 1)]));
+      regions.set(EYE_REGIONS[eye.side], new Uint8Array(total).fill(1, kept));
+      expressions = expressions.map((e) => ({ name: e.name, delta: grow(e.delta, 3) }));
+      if (rig?.weights) rig = { ...rig, weights: grow(rig.weights, rig.names.length) };
+    }
+    const next = new SculptMesh(raw);
+    if (rig) {
+      // Painted weights stay; only the balls are pinned to their eye bones.
+      rig = withEyeBones(rig, eyes);
+      if (rig.weights) rig = { ...rig, weights: pinEyes(rig, rig.weights.slice(), regions) };
+    }
     this.state = { ...before, mesh: next, rig, regions, expressions };
     return { kind: 'model', model: before, bytes: (before.mesh?.byteSize ?? 0) + next.byteSize };
   }
@@ -541,8 +663,14 @@ export class Engine {
     let expressions = kind === 'head' ? [] : before.expressions;
     for (const job of jobs) {
       // An earlier part of the same kind goes whole, wherever it reaches.
-      const old = regions.get(job.region);
-      const inSlot = old ? (q: Float32Array, v: number) => old[v] === 1 || job.slot.inSlot(q, v) : job.slot.inSlot;
+      let old = regions.get(job.region);
+      // A new head goes in without the old one's eyes.
+      if (kind === 'head') {
+        const eyes = eyeMask(regions);
+        if (eyes) old = old ? old.map((x, v) => x | eyes[v]) : eyes;
+      }
+      const gone = old;
+      const inSlot = gone ? (q: Float32Array, v: number) => gone[v] === 1 || job.slot.inSlot(q, v) : job.slot.inSlot;
       const slot = { ...job.slot, inSlot };
       let part: PlacedPart;
       try {
@@ -571,9 +699,10 @@ export class Engine {
       regions.set(job.region, mask);
       for (const [key, anchor] of slotAnchors(job.slot)) placed.set(key, anchor);
     }
+    for (const key of Object.values(EYE_REGIONS)) if (regions.has(key) && !regions.get(key)!.some((x) => x)) regions.delete(key);
     const next = new SculptMesh(raw);
     let rig = before.rig;
-    if (rig?.weights) rig = { ...rig, weights: autoSkin(next, rig) };
+    if (rig?.weights) rig = { ...rig, weights: skinWithEyes(next, rig, regions) };
     this.state = { ...before, mesh: next, rig, regions, expressions, anchors: placed };
     return { kind: 'model', model: before, bytes: (before.mesh?.byteSize ?? 0) + next.byteSize };
   }

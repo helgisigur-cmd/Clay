@@ -42,6 +42,7 @@ export const PRESET_NAMES = [
   'cloth',
   'pale_skin',
   'dead_skin',
+  'gloss',
 ] as const;
 export type PresetName = (typeof PRESET_NAMES)[number];
 
@@ -55,6 +56,7 @@ export const PRESET_LABELS: Record<PresetName, string> = {
   cloth: 'Cloth',
   pale_skin: 'Pale skin',
   dead_skin: 'Dead skin',
+  gloss: 'Gloss',
 };
 
 export const PRESETS: Record<PresetName, Recipe> = {
@@ -67,6 +69,7 @@ export const PRESETS: Record<PresetName, Recipe> = {
   cloth: { color: '#c8bc9f', color2: '#b0a487', pattern: 'speckle', scale: 0.003, roughness: 1, metalness: 0 },
   pale_skin: { color: '#e9cbb3', color2: '#dcb299', pattern: 'blotch', scale: 0.04, roughness: 0.55, metalness: 0 },
   dead_skin: { color: '#b4b8a6', color2: '#8c917f', pattern: 'blotch', scale: 0.04, roughness: 0.6, metalness: 0 },
+  gloss: { color: '#efe9df', color2: '#e6dfd3', pattern: 'smooth', scale: 0.05, roughness: 0.12, metalness: 0 },
 };
 
 export function isPresetName(value: unknown): value is PresetName {

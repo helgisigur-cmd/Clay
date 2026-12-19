@@ -65,8 +65,9 @@ place eyes, nose, mouth and ears), **Clothes and folds** (a cloth layer, hems,
 collar, buttons, zigzag folds at the elbow, spiral folds on the forearm, pipe
 folds on the trousers), **Hair** (mass, clumps, strands), **Hands and
 fingers**, **A character from parts** (a ready-made head and hands, then
-each part on its own) and **Expressions: a face that talks** (a smile and an open mouth as
-blend shapes). Reading steps have a **Next** button. The **Handbook** is a
+each part on its own), **Expressions: a face that talks** (a smile and an open mouth as
+blend shapes) and **Eyes that blink and look** (loose eyeballs and lids, then Blink,
+Look and Squint). Reading steps have a **Next** button. The **Handbook** is a
 reference: how sculptors work, heads and faces, bodies in head heights,
 clothes and the seven classic fold types (each with where it happens and which
 Clay tools make it), hair, hands, expressions, which tool for what, and getting it
@@ -118,17 +119,29 @@ the arms held out (T-pose). Each part becomes a region (`head`, `torso`,
 `left_hand`, `left_arm`, `left_leg`, `left_foot` …), and **Work on it** opens it alone in Close-up. A new
 head starts without expressions; the other parts keep them.
 
+**Eyes** (the two dots on the map) puts in eyes that move: the skin round each
+eye becomes the lids, with an almond-shaped opening, and a loose, glossy
+eyeball with an iris and pupil goes in each socket (iris brown, blue, green,
+grey, hazel or any colour; regions `left_eye`, `right_eye`). Round eyes already
+sculpted in the sockets are used, as the ready-made heads have; on a plain head
+the eyes go where the proportion rules put them. A Human skeleton gets
+`LeftEye` and `RightEye` bones under `Head` that carry only the balls. Melt
+joins leaves the balls loose; a new head takes the old eyes away. Putting eyes
+in again only changes the iris colour.
+
 **Expressions…** (Sculpt and Close-up, on the right) makes blend shapes: the
 same face shaped another way (a smile, an open mouth, raised brows) that the
 game mixes in with a slider, so a character can talk and react. **New
 expression** starts from Smile, Sad, Angry, Brows up, Mouth open (the jaw turns
-on a hinge in front of the ears), Oo, Ee or Blank; the starts are placed with
+on a hinge in front of the ears), Oo, Ee or Blank, and with eyes in from Blink,
+Wink left/right, Squint, Wide and Look left/right/up/down (the lids turn about
+each eye's centre so they slide over the ball; Look turns the balls); the starts are placed with
 the same rules as Proportions, so they are a rough first try. **Sculpt** shows
 the expression on the model so the ordinary tools shape it (Reset area goes
 back to the neutral face); **Done** keeps it. Bones, detail and sending wait
 until Done. A slider per expression previews a mix without changing the
 model. Expressions follow the model to more detail and are kept in the
-project file. Blinking needs separate eyelids, which come with body parts.
+project file.
 
 **Sculpt tools:** Add clay, Carve, Smooth, Grab, Flatten, Pinch, and **Reset
 area**, which brushes a spoiled part back towards the starting shape. Size and
@@ -316,7 +329,7 @@ detail there only. Paint commands: `paint.brush`,
 `region.box`, `region.sphere`, `region.bones`, `region.delete`, `region.list`,
 `paint.region`, `paint.swap`, `sculpt.region`. Expressions: `expression.new(name,
 start="smile")`, `expression.edit`, `expression.done`, `expression.rename`,
-`expression.delete`, `expression.list`, `expression.preview(mix={"Smile": 0.5})`.
+`expression.delete`, `expression.list`, `expression.preview(mix={"Smile": 0.5})`. Eyes: `eyes.add(iris="blue")` (then the starts `blink`, `wink_left`, `wink_right`, `squint`, `wide`, `look_left`, `look_right`, `look_up`, `look_down`).
 Body parts: `part.add("head", style="realistic")`, `part.add("hand", style="relaxed",
 side="both")`, `part.add("foot", style="boot")`, `part.add("torso", style="feminine")`, `part.add("arm", style="strong")`, `part.add("leg", style="lean")`, `part.list`, `part.fuse` (melt the joins into one surface). Your own parts: `part.save("head", name="Grumpy head")` (or `"hand"`, `side="right"` …) saves a part to your library, `part.add(saved="Grumpy head")` puts it on another figure (sized to it, mirrored for the other side, fitted at the join; a head keeps its expressions), `part.save("nose", name="Roman nose")` keeps a nose as its shape on the face and `part.add(saved="Roman nose")` swaps it for another head's nose (region `nose`), `part.save("ear", name="Elf ear")` keeps an ear as its shape on the side of the head and `part.add(saved="Elf ear")` swaps it for both ears of another head (`side="left"` or `"right"` for one; regions `left_ear`, `right_ear`), `part.library()` and `part.forget("Grumpy head")`. `screenshot(view="front", region="head")` pictures one part close up.
 Words: `make`, `paint.mood`.

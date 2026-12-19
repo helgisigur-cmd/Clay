@@ -17,10 +17,12 @@ export interface Expression {
   delta: Float32Array;
 }
 
-export type ExpressionStart = 'blank' | 'smile' | 'sad' | 'jaw_open' | 'brows_up' | 'angry' | 'oo' | 'ee';
+export type ExpressionStart =
+  | 'blank' | 'smile' | 'sad' | 'jaw_open' | 'brows_up' | 'angry' | 'oo' | 'ee'
+  | 'blink' | 'wink_left' | 'wink_right' | 'squint' | 'wide' | 'look_left' | 'look_right' | 'look_up' | 'look_down';
 
 /** Ready-made starting points, made from where the face's features are. */
-export const EXPRESSION_STARTS: Record<ExpressionStart, { label: string; name: string; hint: string }> = {
+export const EXPRESSION_STARTS: Record<ExpressionStart, { label: string; name: string; hint: string; eyes?: true }> = {
   smile: { label: 'Smile', name: 'Smile', hint: 'Mouth corners up and back, cheeks lifted.' },
   sad: { label: 'Sad', name: 'Sad', hint: 'Mouth corners down, inner brows up.' },
   angry: { label: 'Angry', name: 'Angry', hint: 'Inner brows down and together.' },
@@ -29,6 +31,16 @@ export const EXPRESSION_STARTS: Record<ExpressionStart, { label: string; name: s
   oo: { label: 'Oo', name: 'Oo', hint: 'Lips pushed forward and together, for talking.' },
   ee: { label: 'Ee', name: 'Ee', hint: 'Mouth wide and flat, for talking.' },
   blank: { label: 'Blank', name: 'Expression', hint: 'Starts as the neutral face: sculpt it yourself.' },
+  // These need eyes that move (Body parts → Eyes).
+  blink: { label: 'Blink', name: 'Blink', hint: 'Both eyes shut: the lids slide over the eyeballs.', eyes: true },
+  wink_left: { label: 'Wink left', name: 'Wink left', hint: 'The character\'s left eye shuts.', eyes: true },
+  wink_right: { label: 'Wink right', name: 'Wink right', hint: 'The character\'s right eye shuts.', eyes: true },
+  squint: { label: 'Squint', name: 'Squint', hint: 'Lower lids up, upper lids a little down: a smile in the eyes, or bright light.', eyes: true },
+  wide: { label: 'Wide', name: 'Wide', hint: 'Lids pulled open: surprise or fear.', eyes: true },
+  look_left: { label: 'Look left', name: 'Look left', hint: 'Both eyeballs turn to the character\'s left.', eyes: true },
+  look_right: { label: 'Look right', name: 'Look right', hint: 'Both eyeballs turn to the character\'s right.', eyes: true },
+  look_up: { label: 'Look up', name: 'Look up', hint: 'Eyeballs up; the upper lids follow a little.', eyes: true },
+  look_down: { label: 'Look down', name: 'Look down', hint: 'Eyeballs down; the upper lids follow.', eyes: true },
 };
 export const EXPRESSION_START_IDS = Object.keys(EXPRESSION_STARTS) as ExpressionStart[];
 
@@ -62,7 +74,9 @@ const smoothstep = (e0: number, e1: number, x: number) => {
  * A starting expression: the features found by the proportion rules, moved
  * the way faces usually move. It is a rough start; sculpt it from there.
  */
-export function starterDelta(mesh: SculptMesh, rig: Rig | null, start: ExpressionStart, head: Uint8Array | null = null): Float32Array {
+export function starterDelta(
+  mesh: SculptMesh, rig: Rig | null, start: ExpressionStart, head: Uint8Array | null = null, fixed: Uint8Array | null = null,
+): Float32Array {
   const V = mesh.vertexCount;
   const delta = new Float32Array(V * 3);
   if (start === 'blank') return delta;
@@ -147,6 +161,8 @@ export function starterDelta(mesh: SculptMesh, rig: Rig | null, start: Expressio
       break;
     }
   }
+  // Eyeballs only turn (with the Look expressions), they never stretch.
+  if (fixed) for (let v = 0; v < V; v++) if (fixed[v]) delta.fill(0, v * 3, v * 3 + 3);
   return delta;
 }
 

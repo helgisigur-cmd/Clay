@@ -208,7 +208,8 @@ export function autoSkin(mesh: SculptMesh, rig: Rig): Float32Array {
   const sides = rig.names.map(sideOf);
   const scale = box.max.distanceTo(box.min) || 1;
   // A character's Root bone sits on the floor and only carries the whole body around.
-  const skip = rig.names.map((n) => n === 'Root' && rig.template !== 'prop');
+  // Eye bones carry only the eyeballs, which are pinned to them afterwards.
+  const skip = rig.names.map((n) => (n === 'Root' && rig.template !== 'prop') || n === 'LeftEye' || n === 'RightEye');
   for (let v = 0; v < V; v++) {
     const x = p[v * 3];
     for (let b = 0; b < B; b++) {
